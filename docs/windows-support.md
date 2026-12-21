@@ -20,6 +20,34 @@ The 32-bit `steamclient.dll` (`2026-12-16`, 23 MB) is also present locally for
 future x86 client/game parity, but first shipping target is Windows 10/11 x64
 with `steamclient64.dll`.
 
+### Verification done for this pass
+
+- Downloaded the official Windows installer from
+  `https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe`
+  (SHA-256 `7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb`,
+  2,380,800 bytes; matches the published Steam CDN/winget manifest hash).
+- Installed it in an isolated Windows 10/11 x64 VM (cloned overlay on the
+  existing KVM/libvirt VM; original VM disk untouched), launched Steam, and let
+  the Windows client update to build `1797451042`.
+- The resulting Windows `steamclient64.dll` SHA-256 is
+  `ab7eded105e9c88bcd7a45fb34fc52a339ac99142725c53265ae98bf49f4d6b5`
+  (29,459,608 bytes), **identical** to the local Windows DLL used for signature
+  derivation and to the public `steam-monitor` pattern entry
+  `steamclient/ab7eded105e9c88bcd7a45fb34fc52a339ac99142725c53265ae98bf49f4d6b5.toml`.
+- Found and cross-checked the public pattern channel
+  [`JYM34/steam-monitor`](https://github.com/JYM34/steam-monitor) branch
+  `pattern` (also consumed by
+  [`OpenSteam001/OpenSteamTool`](https://github.com/OpenSteam001/OpenSteamTool)).
+  Its current-build pattern set provides the remaining depot/package/callback
+  patterns, all verified unique against the VM/local DLL.
+- Steam client build `1797451042` is the Beta channel build from
+  `2026-12-16 19:57:22 UTC`; the pattern channel also contains later Beta
+  builds (e.g. `1797808375`, 2026-12-20). Signatures are largely stable across
+  these builds; RVAs shift and a few field-offset bytes change (for example
+  `MarkLicenseAsChanged` changed `83 B9 2C 24...` to `83 B9 5C 24...`), so the
+  Windows injector should resolve patterns by signature at runtime and keep
+  per-pattern fallbacks, never hardcode RVAs.
+
 ## 1. Injection / loader design
 
 From the existing `steam-tools` research (`vynxc/steam-tools`, `research.md` and
@@ -117,25 +145,31 @@ All are unique matches unless noted. RVAs are relative to `0x138000000`.
 - `CProtoBufMsgBase::SerializeWriteBytes` old pattern no longer matches;
   current variants at `0xe0f5b0` and `0xe0f7e0`.
 
-### Not yet re-derived (need live Windows binary/Ghidra pass)
+### Additional patterns now ready (online channel + VM-verified)
 
-These Linux core hooks do not have a fresh verified Windows x64 signature yet
-(strings are present but not directly xrefed or symbol stripped):
+The full constants live in
+[`crates/freebooter-injector/src/win64_patterns.rs`](../crates/freebooter-injector/src/win64_patterns.rs)
+and cover the remaining Windows parity hooks:
 
-- `CDepotGroupBuildJobBase::BuildDepotDependency` (string `BuildDepotDependency`
-  at RVA `0x147f6a1`, no direct xref found in this pass)
-- `CDepotDecryptionKey::ReadFromRegistry`
-- `CPackageInfoCache::LoadPackage`
-- `ContentServerDirectory::GetManifestRequestCode#1` / `GetManifestRequestCode`
-  (protobuf strings and `GetManifestRequestCode#1` string exist at RVA
-  `0x14e37d7`; need Ghidra call-site analysis)
-- `SendCallbackToPipe` / license-refresh callback path
-- Cloud RPC vtable (`CClientUnifiedServiceTransport` RTTI exists; map slots
-  likely follow Linux but VFT offsets must be verified)
+| Area | Patterns / RVAs (build `1797451042`) |
+|---|---|
+| Depot/manifest patching | `BuildDepotDependency` (`0x59f210`), `GetAppDataFromAppInfo` (`0x58fa40`), `GetOrAddAppData` (`0x590d60`), `GetPackageInfo` (`0x590ee0`), `LoadPackage` (`0x58bee0`), `CUtlBufferEnsureCapacity` (`0xde2680`), `CUtlMemoryGrow` (`0x1855f0`), `KeyValues_FindOrCreateKey` (`0xe68cb0`), `KeyValues_ReadAsBinary` (`0xe6c1c0`) |
+| Depot decryption keys | `LoadDepotDecryptionKey` (also listed as `ConfigStoreGetBinary`) at `0x6a9500` |
+| Manifest request codes | `OpenSteamTool` intercepts `ContentServerDirectory.GetManifestRequestCode#1` at the packet layer using `BBuildAndAsyncSendFrame` (`0xe31770`) and `RecvPkt` (`0x68cfe0`), with `IPCProcessMessage` (`0x982a10`) / `GetPipeClient` (`0x983410`). This avoids needing a direct `GetManifestRequestCode` function signature. |
+| License/hot reload | `SendCallbackToPipe` (`0xa7cd20`), `MarkLicenseAsChanged` (`0xad5470`), `ProcessPendingLicenseUpdates` (`0xabe950`), `GetAppIDForCurrentPipe` (`0xa77c80`) |
+| Spawn/EOS handoff | `BuildSpawnEnvBlock` (`0xae1e00`), `SpawnProcess` (`0xae3920`), `GetRedirectedAppId` (`0xb290c0`) |
+| Cloud/local saves | `CloseAppCloud` (`0xb2dfb0`), `RemoteStorage_ResolvePath` (`0xb31380`) |
 
-`CUser::CheckAppOwnership`, `CUser::GetSubscribedApps`, `SpawnProcess`,
-`CSteamEngine::Init`, and `CProtoBufMsgBase` hooks are enough for the first
-Windows milestone (ownership + library visibility + launch/spacewar metadata).
+Notes:
+- `GetPipeClient` and `GetRedirectedAppId` contain short conditional branches in
+  their prologues; the Windows detour engine must relocate branches (or avoid
+  detouring those entry points directly) before patching.
+- `CProtoBufMsgBase::InitFromPacket` and `InitFromPacketV2` match multiple
+  locations (3 and 2 respectively); resolve by module/function context or hook
+  all intended variants after validating callers.
+- `MarkLicenseAsChanged` has a changed immediate in newer builds; use the
+  pattern-channel TOML matching the running `steamclient64.dll` SHA-256 or
+  maintain both variants.
 
 ## 3. VFT indices verified in current build
 
