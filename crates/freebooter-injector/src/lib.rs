@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
@@ -15,7 +15,8 @@ use freebooter_core::hubcapmanifest::{
     HubcapManifestProvider, ReqwestHubcapClient, HUBCAP_BASE_URL,
 };
 use freebooter_core::launch_fix::{
-    find_eos_sdk_dll, rewrite_spacewar_compat_env, EOS_LAUNCH_ENV, STEAM_IDENTITY_KEYS,
+    find_eos_sdk_dll, game_id_app_id, plan_spawn_process_ids, rewrite_spacewar_compat_env,
+    EOS_LAUNCH_ENV, SPACEWAR_APP_ID, STEAM_IDENTITY_KEYS,
 };
 use freebooter_core::steam_adapter::{self, DepotEntry};
 use freebooter_core::steam_persistence;
@@ -49,6 +50,8 @@ static BUILD_DEPOT_DEPENDENCY_TRAMP: OnceLock<usize> = OnceLock::new();
 static READ_DEPOT_KEY_TRAMP: OnceLock<usize> = OnceLock::new();
 static LOAD_PACKAGE_TRAMP: OnceLock<usize> = OnceLock::new();
 static GET_MANIFEST_REQUEST_CODE_TRAMP: OnceLock<usize> = OnceLock::new();
+static SPAWN_PROCESS_TRAMP: OnceLock<usize> = OnceLock::new();
+static SPAWNED_REAL_APP_ID: AtomicU32 = AtomicU32::new(0);
 static DEPOT_VECTOR_GROW_ADDR: OnceLock<usize> = OnceLock::new();
 static SEND_CALLBACK_TO_PIPE_TRAMP_A: OnceLock<usize> = OnceLock::new();
 static SEND_CALLBACK_TO_PIPE_TRAMP_B: OnceLock<usize> = OnceLock::new();
@@ -85,6 +88,20 @@ type PosixSpawnFn = unsafe extern "C" fn(
     *const libc::posix_spawnattr_t,
     *const *mut c_char,
     *const *mut c_char,
+) -> c_int;
+
+type SpawnProcessFn = unsafe extern "C" fn(
+    this: *mut c_void,
+    binary_path: *const c_char,
+    command_line: *mut c_char,
+    working_dir: *const c_char,
+    game_id: *mut u64,
+    steam_app_data: *const c_char,
+    un_app_id: u32,
+    un_flags: u32,
+    launch_source: u32,
+    un_unknown: u32,
+    out_error_code: *mut u32,
 ) -> c_int;
 
 type CheckAppOwnershipFn =
@@ -685,6 +702,17 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
     ];
     #[cfg(target_arch = "x86")]
     const SEND_CALLBACK_TO_PIPE_SIGS: &[&str] = &[];
+    #[cfg(target_arch = "x86_64")]
+    const SPAWN_PROCESS_SIGS: &[&str] = &[
+        // CUser::SpawnProcess on SteamRT3 x86_64 steamclient.so (build 2026-12-16).
+        // Prologue loads the CGameID pointer (r8), builds a 0x10e8 frame and
+        // reads the outErrorCode stack arg at rbp+0x30.
+        "55 48 89 E5 41 57 41 56 49 89 F6 41 55 41 54 53 4C 89 C3 48 81 EC E8 10 00 00 48 8B 45 30 48 89 BD 38 EF FF FF 48 89 95 30 EF FF FF",
+        // Same function in the non-SteamRT3 linux64 steamclient.so.
+        "55 48 89 E5 41 57 41 56 49 89 F6 41 55 41 54 53 4C 89 C3 48 81 EC F8 10 00 00 48 8B 45 30 48 89 BD 38 EF FF FF 48 89 95 30 EF FF FF",
+    ];
+    #[cfg(target_arch = "x86")]
+    const SPAWN_PROCESS_SIGS: &[&str] = &[];
 
     let ranges = steamclient_readable_ranges();
     if ranges.is_empty() {
@@ -699,11 +727,13 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
 
     let check_addr = scan_any_entry_signature(&ranges, CHECK_APP_OWNERSHIP_SIGS);
     let subscribed_addr = scan_any_entry_signature(&ranges, GET_SUBSCRIBED_APPS_SIGS);
+    let spawn_process_addr = scan_any_entry_signature(&ranges, SPAWN_PROCESS_SIGS);
     write_event(&serde_json::json!({
         "event": "freebooter_app_hooks_resolved",
         "attempt": attempt,
         "check_app_ownership": check_addr.map(|addr| format!("{addr:#x}")),
         "get_subscribed_apps": subscribed_addr.map(|addr| format!("{addr:#x}")),
+        "spawn_process": spawn_process_addr.map(|addr| format!("{addr:#x}")),
         "managed_app_ids": index.managed_app_ids(),
     }));
     let (Some(check_addr), Some(subscribed_addr)) = (check_addr, subscribed_addr) else {
@@ -727,6 +757,21 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
     ) {
         installed += 1;
     }
+    let spawn_process_installed = if let Some(spawn_addr) = spawn_process_addr {
+        install_detour(
+            "SpawnProcess",
+            spawn_addr,
+            hk_spawn_process as *const () as usize,
+            &SPAWN_PROCESS_TRAMP,
+        )
+    } else {
+        write_event(&serde_json::json!({
+            "event": "freebooter_app_hook_error",
+            "hook": "SpawnProcess",
+            "error": "signature not resolved",
+        }));
+        false
+    };
     if let Some(build_depot_addr) = scan_any_entry_signature(&ranges, BUILD_DEPOT_DEPENDENCY_SIGS) {
         if let Some(grow_addr) = find_depot_vector_grow(build_depot_addr) {
             let _ = DEPOT_VECTOR_GROW_ADDR.set(grow_addr);
@@ -817,6 +862,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
         "event": "freebooter_app_hooks_installed",
         "installed": installed,
         "callback_hooks": callback_hooks.len(),
+        "spawn_process_hooked": spawn_process_installed,
     }));
     if installed == 2 {
         STEAM_APP_HOOKS_INSTALLED.store(true, Ordering::Relaxed);
@@ -1689,13 +1735,9 @@ fn request_app_info_update(app_ids: &[u32]) -> bool {
 }
 
 fn hook_steam_dir() -> Option<PathBuf> {
-    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        std::env::var_os("FREEBOOTER_STEAM_DIR")
-            .map(PathBuf::from)
-            .or_else(|| config::default_steam_dir().ok())
-    })
-    .clone()
+    std::env::var_os("FREEBOOTER_STEAM_DIR")
+        .map(PathBuf::from)
+        .or_else(|| config::default_steam_dir().ok())
 }
 
 unsafe extern "C" fn hk_read_depot_key(
@@ -2364,6 +2406,153 @@ unsafe extern "C" fn hk_build_depot_dependency(
             "entries_patched": patched,
         }));
     }
+    result
+}
+
+fn spacewar_fix_enabled(app_id: u32) -> bool {
+    if app_id == 0 || app_id == SPACEWAR_APP_ID {
+        return false;
+    }
+    let Ok(path) = config::default_config_path() else {
+        return false;
+    };
+    let Ok(cfg) = config::load_or_create(&path) else {
+        return false;
+    };
+    cfg.entries.iter().any(|entry| match entry {
+        config::Entry::Steam(entry) => entry.id == app_id && entry.spacewar_fix,
+    })
+}
+
+struct SpawnEnvGuard {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl SpawnEnvGuard {
+    fn apply(app_id: u32) -> Self {
+        let mut values: Vec<(&'static str, String)> = vec![
+            ("SF_EPIC_FIX_APP_ID", app_id.to_string()),
+            ("SF_EOS_HAS_DLL", "1".to_string()),
+            ("SF_EPIC_FIX", "1".to_string()),
+        ];
+        if let Ok(config_dir) = config::config_dir() {
+            values.push((
+                "SF_EOS_PROXY_LOG",
+                config_dir
+                    .join("epic_fix")
+                    .join(format!("eos-{app_id}.log"))
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+        }
+        let mut saved = Vec::with_capacity(values.len());
+        for (key, value) in values {
+            saved.push((key, std::env::var_os(key)));
+            std::env::set_var(key, value);
+        }
+        Self { saved }
+    }
+}
+
+impl Drop for SpawnEnvGuard {
+    fn drop(&mut self) {
+        for (key, value) in self.saved.drain(..).rev() {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn hk_spawn_process(
+    this: *mut c_void,
+    binary_path: *const c_char,
+    command_line: *mut c_char,
+    working_dir: *const c_char,
+    game_id: *mut u64,
+    steam_app_data: *const c_char,
+    un_app_id: u32,
+    un_flags: u32,
+    launch_source: u32,
+    un_unknown: u32,
+    out_error_code: *mut u32,
+) -> c_int {
+    let Some(tramp_addr) = SPAWN_PROCESS_TRAMP.get().copied() else {
+        return -1;
+    };
+    let tramp: SpawnProcessFn = std::mem::transmute(tramp_addr);
+    let raw_game_id = if game_id.is_null() {
+        0
+    } else {
+        unsafe { *game_id }
+    };
+    let mut effective_un_app_id = un_app_id;
+    let mut env_guard = None;
+    if !game_id.is_null() {
+        let real_app_id = game_id_app_id(raw_game_id);
+        if real_app_id != 0 && spacewar_fix_enabled(real_app_id) {
+            let plan = plan_spawn_process_ids(true, raw_game_id, un_app_id);
+            if plan.rewrite_to_spacewar {
+                unsafe {
+                    *game_id = plan.effective_game_id;
+                }
+                effective_un_app_id = plan.effective_un_app_id;
+                SPAWNED_REAL_APP_ID.store(plan.real_app_id, Ordering::Release);
+                let working_dir_text = cstr_to_string(working_dir).unwrap_or_default();
+                let working_dir_path =
+                    (!working_dir_text.is_empty()).then(|| PathBuf::from(&working_dir_text));
+                let mut eos_roots: Vec<PathBuf> = Vec::new();
+                if let Some(dir) = working_dir_path.as_ref() {
+                    eos_roots.push(dir.clone());
+                }
+                if let Some(steam_dir) = hook_steam_dir() {
+                    if let Some(dir) = steamstub::app_install_dir(&steam_dir, plan.real_app_id) {
+                        if !eos_roots.contains(&dir) {
+                            eos_roots.push(dir);
+                        }
+                    }
+                }
+                let eos_dll = eos_roots.iter().find_map(|root| find_eos_sdk_dll(root));
+                if eos_dll.is_some() {
+                    env_guard = Some(SpawnEnvGuard::apply(plan.real_app_id));
+                }
+                write_event(&serde_json::json!({
+                    "event": "freebooter_spawn_process_rewrite",
+                    "real_app_id": plan.real_app_id,
+                    "game_id_before": raw_game_id,
+                    "game_id_after": plan.effective_game_id,
+                    "un_app_id_before": un_app_id,
+                    "un_app_id_after": effective_un_app_id,
+                    "binary": cstr_to_string(binary_path),
+                    "working_dir": working_dir_text,
+                    "eos_dll": eos_dll,
+                }));
+            } else if real_app_id == SPACEWAR_APP_ID {
+                // Keep any earlier real id if Steam itself invokes 480.
+            } else {
+                SPAWNED_REAL_APP_ID.store(0, Ordering::Release);
+            }
+        } else if real_app_id != 0 {
+            SPAWNED_REAL_APP_ID.store(0, Ordering::Release);
+        }
+    }
+    let result = unsafe {
+        tramp(
+            this,
+            binary_path,
+            command_line,
+            working_dir,
+            game_id,
+            steam_app_data,
+            effective_un_app_id,
+            un_flags,
+            launch_source,
+            un_unknown,
+            out_error_code,
+        )
+    };
+    drop(env_guard);
     result
 }
 
@@ -3366,56 +3555,98 @@ fn rewrite_child_launch(path: Option<&str>, args: &[String], env: &[String]) -> 
                 "preload": preload64,
             }));
         }
-    } else if let Some((app_id, epic_forced)) =
-        resolve_launch_context(args, env, launch_working_dir(path, args, env).as_deref())
-    {
+    } else {
         let working_dir = launch_working_dir(path, args, env);
-        let mut scan_roots: Vec<PathBuf> = Vec::new();
-        if let Some(dir) = working_dir.as_ref() {
-            scan_roots.push(dir.clone());
-        }
-        if let Some(steam_dir) = hook_steam_dir() {
-            if let Some(dir) = steamstub::app_install_dir(&steam_dir, app_id) {
-                if !scan_roots.contains(&dir) {
-                    scan_roots.push(dir);
+        let spawned_real = SPAWNED_REAL_APP_ID.load(Ordering::Acquire);
+        if let Some((app_id, epic_forced)) =
+            resolve_launch_context(args, env, working_dir.as_deref(), path, spawned_real)
+        {
+            let mut scan_roots: Vec<PathBuf> = Vec::new();
+            if let Some(dir) = working_dir.as_ref() {
+                scan_roots.push(dir.clone());
+            }
+            if let Some(steam_dir) = hook_steam_dir() {
+                if let Some(dir) = steamstub::app_install_dir(&steam_dir, app_id) {
+                    if !scan_roots.contains(&dir) {
+                        scan_roots.push(dir);
+                    }
                 }
             }
-        }
-        let eos_dll = scan_roots.iter().find_map(|root| find_eos_sdk_dll(root));
-        let spacewar_launch = env_mentions_spacewar(env);
-        let apply_epic = eos_dll.is_some() || epic_forced;
-        if spacewar_launch || apply_epic {
-            let mut plan_env = env.to_vec();
-            let (rewritten, mut changed) =
-                rewrite_spacewar_compat_env(plan_env, app_id, apply_epic);
-            plan_env = rewritten;
-            if apply_epic && eos_dll.is_some() {
-                for (key, value) in EOS_LAUNCH_ENV {
-                    changed |= upsert_env_changed(&mut plan_env, key, value);
-                }
-                changed |=
-                    upsert_env_changed(&mut plan_env, "SF_EPIC_FIX_APP_ID", &app_id.to_string());
-                if let Ok(config_dir) = config::config_dir() {
-                    let log_path = config_dir
-                        .join("epic_fix")
-                        .join(format!("eos-{app_id}.log"));
+            let eos_dll = scan_roots.iter().find_map(|root| find_eos_sdk_dll(root));
+            let spawned_match =
+                spawned_real != 0 && spawned_real != SPACEWAR_APP_ID && spawned_real == app_id;
+            let spacewar_launch = spawned_match || env_mentions_spacewar(env);
+            let apply_epic = eos_dll.is_some() || epic_forced;
+            if spacewar_launch || apply_epic {
+                let mut plan_env = env.to_vec();
+                let (rewritten, mut changed) =
+                    rewrite_spacewar_compat_env(plan_env, app_id, apply_epic);
+                plan_env = rewritten;
+                if apply_epic && eos_dll.is_some() {
+                    for (key, value) in EOS_LAUNCH_ENV {
+                        changed |= upsert_env_changed(&mut plan_env, key, value);
+                    }
                     changed |= upsert_env_changed(
                         &mut plan_env,
-                        "SF_EOS_PROXY_LOG",
-                        &log_path.to_string_lossy(),
+                        "SF_EPIC_FIX_APP_ID",
+                        &app_id.to_string(),
+                    );
+                    if let Ok(config_dir) = config::config_dir() {
+                        let log_path = config_dir
+                            .join("epic_fix")
+                            .join(format!("eos-{app_id}.log"));
+                        changed |= upsert_env_changed(
+                            &mut plan_env,
+                            "SF_EOS_PROXY_LOG",
+                            &log_path.to_string_lossy(),
+                        );
+                    }
+                }
+                if spacewar_launch && !apply_epic {
+                    // Steam normally writes 480 identity vars after SpawnProcess
+                    // rewrites the CGameID. Native Linux launches can omit some
+                    // vars, so fill only missing keys without overriding Steam.
+                    let spacewar_id = SPACEWAR_APP_ID.to_string();
+                    for key in ["SteamAppId", "SteamGameId", "SteamOverlayGameId"] {
+                        if !env_has_key(&plan_env, key) {
+                            changed |= upsert_env_changed(&mut plan_env, key, &spacewar_id);
+                        }
+                    }
+                    if env_has_key(&plan_env, "STEAM_COMPAT_DATA_PATH")
+                        && !env_has_key(&plan_env, "STEAM_COMPAT_APP_ID")
+                    {
+                        changed |=
+                            upsert_env_changed(&mut plan_env, "STEAM_COMPAT_APP_ID", &spacewar_id);
+                    }
+                }
+                if spawned_match {
+                    let _ = SPAWNED_REAL_APP_ID.compare_exchange(
+                        spawned_real,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
                     );
                 }
-            }
-            if changed {
-                write_event(&serde_json::json!({
-                    "event": "freebooter_launch_fix_applied",
-                    "app_id": app_id,
-                    "spacewar": spacewar_launch,
-                    "epic": apply_epic,
-                    "automatic": true,
-                    "eos_dll": eos_dll,
-                }));
-                next_env = Some(plan_env);
+                if changed {
+                    write_event(&serde_json::json!({
+                        "event": "freebooter_launch_fix_applied",
+                        "app_id": app_id,
+                        "spacewar": spacewar_launch,
+                        "epic": apply_epic,
+                        "native_linux": !env_has_key(env, "STEAM_COMPAT_DATA_PATH"),
+                        "spawned_real_app_id": spawned_match.then_some(spawned_real),
+                        "automatic": true,
+                        "eos_dll": eos_dll,
+                    }));
+                    next_env = Some(plan_env);
+                }
+            } else if spawned_match {
+                let _ = SPAWNED_REAL_APP_ID.compare_exchange(
+                    spawned_real,
+                    0,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
             }
         }
     }
@@ -3500,6 +3731,8 @@ fn resolve_launch_context(
     args: &[String],
     env: &[String],
     working_dir: Option<&Path>,
+    path: Option<&str>,
+    spawned_real: u32,
 ) -> Option<(u32, bool)> {
     let config_path = config::default_config_path().ok()?;
     let cfg = config::load_or_create(&config_path).ok()?;
@@ -3518,6 +3751,22 @@ fn resolve_launch_context(
     if let Some(id) = app_id_from_args(args).or_else(|| env_real_app_id(env)) {
         if is_managed(id) {
             return Some((id, epic_forced(id)));
+        }
+    }
+    if spawned_real != 0 && spawned_real != SPACEWAR_APP_ID && is_managed(spawned_real) {
+        let dir = hook_steam_dir()
+            .and_then(|steam_dir| steamstub::app_install_dir(&steam_dir, spawned_real));
+        let dir_match = dir.as_ref().is_some_and(|dir| {
+            let dir_text = dir.to_string_lossy();
+            working_dir.is_some_and(|wd| wd.starts_with(dir))
+                || path.is_some_and(|p| p.contains(dir_text.as_ref()))
+                || args.iter().any(|arg| arg.contains(dir_text.as_ref()))
+        });
+        // Steam launches Proton through wrappers whose working dir/args may be
+        // the compat tool rather than the game folder. In that case the 480
+        // identity env still identifies the launch that SpawnProcess rewrote.
+        if dir_match || env_mentions_spacewar(env) {
+            return Some((spawned_real, epic_forced(spawned_real)));
         }
     }
     if env_mentions_spacewar(env) {
@@ -3963,5 +4212,230 @@ Settings: {}
     fn write_test_config(dir: &Path, yaml: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("config.yaml"), yaml).unwrap();
+    }
+    unsafe extern "C" fn mock_spawn_process(
+        _this: *mut c_void,
+        _binary_path: *const c_char,
+        _command_line: *mut c_char,
+        _working_dir: *const c_char,
+        game_id: *mut u64,
+        _steam_app_data: *const c_char,
+        un_app_id: u32,
+        _un_flags: u32,
+        _launch_source: u32,
+        _un_unknown: u32,
+        _out_error_code: *mut u32,
+    ) -> c_int {
+        MOCK_SPAWN_GAME_ID.store(
+            if game_id.is_null() { 0 } else { *game_id },
+            Ordering::Release,
+        );
+        MOCK_SPAWN_APP_ID.store(un_app_id, Ordering::Release);
+        MOCK_SPAWN_CALLS.fetch_add(1, Ordering::AcqRel);
+        0
+    }
+
+    static MOCK_SPAWN_GAME_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static MOCK_SPAWN_APP_ID: AtomicU32 = AtomicU32::new(0);
+    static MOCK_SPAWN_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn spawn_process_hook_rewrites_configured_app_to_480() {
+        let _lock = CONFIG_ENV_LOCK.lock().unwrap();
+        let dir = test_config_dir("spawn-hook");
+        write_test_config(
+            &dir,
+            r#"
+Entries:
+- kind: steam
+  id: 4704690
+  spacewar_fix: true
+Settings: {}
+"#,
+        );
+        std::env::set_var("FREEBOOTER_CONFIG_DIR", &dir);
+        let _ = SPAWN_PROCESS_TRAMP.set(mock_spawn_process as *const () as usize);
+        MOCK_SPAWN_CALLS.store(0, Ordering::Release);
+        SPAWNED_REAL_APP_ID.store(0, Ordering::Release);
+
+        let raw = (0x04u64 << 24) | 4704690;
+        let mut game_id = raw;
+        unsafe {
+            hk_spawn_process(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut game_id,
+                std::ptr::null(),
+                4704690,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+        }
+        assert_eq!(MOCK_SPAWN_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(game_id, (raw & !0x00FF_FFFF) | 480);
+        assert_eq!(MOCK_SPAWN_GAME_ID.load(Ordering::Acquire), game_id);
+        assert_eq!(MOCK_SPAWN_APP_ID.load(Ordering::Acquire), 480);
+        assert_eq!(SPAWNED_REAL_APP_ID.load(Ordering::Acquire), 4704690);
+
+        // 480 is never rewritten back to a real app ID.
+        let mut already = 480u64;
+        unsafe {
+            hk_spawn_process(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut already,
+                std::ptr::null(),
+                480,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+        }
+        assert_eq!(already, 480);
+        assert_eq!(MOCK_SPAWN_APP_ID.load(Ordering::Acquire), 480);
+        assert_eq!(SPAWNED_REAL_APP_ID.load(Ordering::Acquire), 0);
+
+        // Unconfigured apps pass through untouched.
+        let mut other = 12345u64;
+        unsafe {
+            hk_spawn_process(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut other,
+                std::ptr::null(),
+                12345,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            );
+        }
+        assert_eq!(other, 12345);
+        assert_eq!(MOCK_SPAWN_APP_ID.load(Ordering::Acquire), 12345);
+        assert_eq!(SPAWNED_REAL_APP_ID.load(Ordering::Acquire), 0);
+
+        std::env::remove_var("FREEBOOTER_CONFIG_DIR");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn spawned_spacewar_native_linux_launch_fills_missing_identity_env() {
+        let _lock = CONFIG_ENV_LOCK.lock().unwrap();
+        let dir = test_config_dir("native-spacewar");
+        write_test_config(
+            &dir,
+            r#"
+Entries:
+- kind: steam
+  id: 4704690
+  spacewar_fix: true
+Settings: {}
+"#,
+        );
+        let steam = dir.join("steam");
+        let game = steam.join("steamapps/common/NativeGame");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            steam.join("steamapps/appmanifest_4704690.acf"),
+            "\"AppState\"\n{\n\t\"installdir\"\t\t\"NativeGame\"\n}",
+        )
+        .unwrap();
+        let exe = game.join("NativeGame");
+        std::fs::write(&exe, []).unwrap();
+        std::env::set_var("FREEBOOTER_CONFIG_DIR", &dir);
+        std::env::set_var("FREEBOOTER_STEAM_DIR", &steam);
+        std::env::remove_var("SF_INJECTOR_PRELOAD_64");
+        SPAWNED_REAL_APP_ID.store(4704690, Ordering::Release);
+
+        let path = exe.to_string_lossy().to_string();
+        let env = vec!["PATH=/usr/bin".to_string(), "HOME=/home/u".to_string()];
+        let rewrite = rewrite_child_launch(Some(&path), &[], &env);
+        let env = rewrite.env.expect("native Spacewar env should be adjusted");
+        assert!(env.contains(&"SteamAppId=480".to_string()));
+        assert!(env.contains(&"SteamGameId=480".to_string()));
+        assert!(env.contains(&"SteamOverlayGameId=480".to_string()));
+        assert!(!env.iter().any(|e| e.starts_with("STEAM_COMPAT_APP_ID=")));
+        assert!(!env.iter().any(|e| e.starts_with("SF_EOS_HAS_DLL=")));
+        assert_eq!(SPAWNED_REAL_APP_ID.load(Ordering::Acquire), 0);
+
+        std::env::remove_var("FREEBOOTER_CONFIG_DIR");
+        std::env::remove_var("FREEBOOTER_STEAM_DIR");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn spawned_spacewar_proton_eos_launch_restores_real_identity() {
+        let _lock = CONFIG_ENV_LOCK.lock().unwrap();
+        let dir = test_config_dir("proton-eos-spacewar");
+        write_test_config(
+            &dir,
+            r#"
+Entries:
+- kind: steam
+  id: 4704690
+  spacewar_fix: true
+  epic_fix: true
+Settings: {}
+"#,
+        );
+        let steam = dir.join("steam");
+        let game = steam.join("steamapps/common/Meccha");
+        std::fs::create_dir_all(game.join("Binaries/Win64")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/appmanifest_4704690.acf"),
+            "\"AppState\"\n{\n\t\"installdir\"\t\t\"Meccha\"\n}",
+        )
+        .unwrap();
+        std::fs::write(game.join("Binaries/Win64/EOSSDK-Win64-Shipping.dll"), []).unwrap();
+        std::env::set_var("FREEBOOTER_CONFIG_DIR", &dir);
+        std::env::set_var("FREEBOOTER_STEAM_DIR", &steam);
+        std::env::set_var("SF_INJECTOR_PRELOAD_64", "/opt/vigilante/lib64.so");
+        SPAWNED_REAL_APP_ID.store(4704690, Ordering::Release);
+
+        let path = game.join("Binaries/Win64/Meccha.exe");
+        let path = path.to_string_lossy().to_string();
+        let env = vec![
+            "STEAM_COMPAT_APP_ID=480".to_string(),
+            "STEAM_COMPAT_DATA_PATH=/home/u/.steam/steamapps/compatdata/480/".to_string(),
+            "SteamAppId=480".to_string(),
+            "SteamGameId=480".to_string(),
+            "SteamOverlayGameId=480".to_string(),
+        ];
+        let rewrite = rewrite_child_launch(Some(&path), &[], &env);
+        let env = rewrite
+            .env
+            .expect("Proton EOS Spacewar env should be rewritten");
+        assert_eq!(
+            env.iter()
+                .find(|e| e.starts_with("STEAM_COMPAT_DATA_PATH="))
+                .map(String::as_str),
+            Some("STEAM_COMPAT_DATA_PATH=/home/u/.steam/steamapps/compatdata/4704690/")
+        );
+        for key in STEAM_IDENTITY_KEYS {
+            assert!(
+                env.contains(&format!("{key}=4704690")),
+                "missing real identity {key}: {env:?}"
+            );
+        }
+        assert!(env.contains(&"SF_EPIC_FIX_APP_ID=4704690".to_string()));
+        assert!(env.contains(&"SF_EOS_HAS_DLL=1".to_string()));
+        assert!(env
+            .iter()
+            .any(|e| { e.starts_with("LD_PRELOAD=") && e.contains("/opt/vigilante/lib64.so") }));
+        assert_eq!(SPAWNED_REAL_APP_ID.load(Ordering::Acquire), 0);
+
+        std::env::remove_var("FREEBOOTER_CONFIG_DIR");
+        std::env::remove_var("FREEBOOTER_STEAM_DIR");
+        std::env::remove_var("SF_INJECTOR_PRELOAD_64");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -97,10 +97,13 @@ install/working directory contains `EOSSDK-Win64-Shipping.dll` (preferred) or
 
 - `SF_EPIC_FIX_APP_ID=<real app id>`
 - `SF_EOS_HAS_DLL=1`
-- `SF_EOS_FORCE_ACCOUNT_PORTAL=1`
-- `SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK=1`
 - `SF_EPIC_FIX=1`
 - `SF_EOS_PROXY_LOG=<config dir>\epic_fix\eos-<app id>.log`
+
+`SF_EOS_FORCE_ACCOUNT_PORTAL` and `SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK` are
+opt-in only (set both to `1` to enable the Epic Account Portal fallback). By
+default, Steam-ticket Connect failures fall back to Device ID login, matching
+online-fix-style behavior and leaving valid Steam ExternalAuth logins alone.
 
 `vigilante_eos.dll` is injected only for 64-bit (`Win64`) EOS SDKs. In the
 game process it:
@@ -117,15 +120,21 @@ game process it:
   caller buffers;
 - falls back from failed Steam-ticket `EOS_Connect_Login` to Device ID login
   (`EOS_Connect_CreateDeviceId` → Device ID `EOS_Connect_Login` →
-  `EOS_Connect_CreateUser` when a continuance token is returned), and to
-  AccountPortal `EOS_Auth_Login` → `EOS_Auth_CopyIdToken` → Epic ID token
-  Connect login when configured;
+  `EOS_Connect_CreateUser` when a continuance token is returned), with an
+  opt-in AccountPortal `EOS_Auth_Login` → `EOS_Auth_CopyIdToken` → Epic ID
+  token Connect fallback only when explicitly enabled;
 - drives fallback work on `EOS_Platform_Tick` with timeouts, restores the
   game's original `ClientData`, and suppresses stale late callbacks after a
   timeout so the game callback is delivered once;
-- suppresses `EOS_IntegratedPlatformOptionsContainer_Add` with `EOS_Success`
-  and clears lobby presence flags compatible with LumaCore-style online
+- suppresses `EOS_IntegratedPlatformOptionsContainer_Add` and
+  `EOS_IntegratedPlatform_SetUserLoginStatus` with `EOS_Success`, clears the
+  integrated-platform container in `EOS_Platform_Create` (API ≥ 12), and clears
+  lobby/session presence flags compatible with LumaCore-style online
   compatibility;
+- supports native Linux EOS SDKs as well as Windows EOS DLLs: on Linux it
+  resolves exports from the loaded `libEOSSDK-Linux-Shipping.so` via `dlopen`/
+  `dlsym` and uses the System V x86-64 ABI through shared `extern "system"`
+  hook functions;
 - also hooks `CreateProcessW`/`CreateProcessA`/`CreateProcessAsUserW`/
   `CreateProcessAsUserA` and propagates itself into 64-bit child processes
   (matching launcher/online-fix wrappers). Injection resolves

@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 
 type EosResult = i32;
 type EosHandle = *mut c_void;
-type EosCallback = Option<unsafe extern "win64" fn(*const c_void)>;
+type EosCallback = Option<unsafe extern "system" fn(*const c_void)>;
 
 const EOS_SUCCESS: EosResult = 0;
 const EOS_UNEXPECTED_ERROR: EosResult = 1;
@@ -84,6 +84,9 @@ static EOS_INTEGRATED_PLATFORM_ADD_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EOS_LOBBY_CREATE_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EOS_LOBBY_JOIN_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EOS_LOBBY_JOIN_BY_ID_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EOS_INTEGRATED_PLATFORM_SET_LOGIN_STATUS_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EOS_SESSIONS_CREATE_MODIFICATION_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EOS_SESSIONS_JOIN_ORIG: AtomicUsize = AtomicUsize::new(0);
 
 static PLATFORM: AtomicUsize = AtomicUsize::new(0);
 static DETOURS: OnceLock<Mutex<Vec<Detour>>> = OnceLock::new();
@@ -317,7 +320,7 @@ pub fn start() {
                     }
                 }
             }
-            log_line("native EOS hook monitor stopped without seeing EOSSDK-Win64-Shipping.dll");
+            log_line("native EOS hook monitor stopped without seeing a supported EOSSDK module");
         })
         .ok();
 }
@@ -337,7 +340,7 @@ fn log_launch_env() {
 }
 
 unsafe fn install_hooks(module: &ModuleMapping) -> Result<(), String> {
-    let exports = PeExports::parse(module.base)?;
+    let exports = Exports::parse(module)?;
     if let Some(addr) = exports.find("EOS_EResult_ToString") {
         EOS_ERESULT_TO_STRING.store(addr, Ordering::Release);
     }
@@ -478,6 +481,24 @@ unsafe fn install_hooks(module: &ModuleMapping) -> Result<(), String> {
         hk_eos_lobby_join_lobby_by_id as *const () as usize,
         &EOS_LOBBY_JOIN_BY_ID_ORIG,
     );
+    install_export(
+        &exports,
+        "EOS_IntegratedPlatform_SetUserLoginStatus",
+        hk_eos_integrated_platform_set_login_status as *const () as usize,
+        &EOS_INTEGRATED_PLATFORM_SET_LOGIN_STATUS_ORIG,
+    );
+    install_export(
+        &exports,
+        "EOS_Sessions_CreateSessionModification",
+        hk_eos_sessions_create_modification as *const () as usize,
+        &EOS_SESSIONS_CREATE_MODIFICATION_ORIG,
+    );
+    install_export(
+        &exports,
+        "EOS_Sessions_JoinSession",
+        hk_eos_sessions_join_session as *const () as usize,
+        &EOS_SESSIONS_JOIN_ORIG,
+    );
 
     Ok(())
 }
@@ -504,7 +525,7 @@ unsafe fn strip_presence_flag(options: *const c_void, offset: usize, min_api_ver
     write_i32(options as *mut c_void, offset, 0);
 }
 
-unsafe extern "win64" fn hk_eos_integrated_platform_add(
+unsafe extern "system" fn hk_eos_integrated_platform_add(
     _handle: EosHandle,
     _options: *const c_void,
 ) -> EosResult {
@@ -516,7 +537,7 @@ unsafe extern "win64" fn hk_eos_integrated_platform_add(
     EOS_SUCCESS
 }
 
-unsafe extern "win64" fn hk_eos_lobby_create_lobby(
+unsafe extern "system" fn hk_eos_lobby_create_lobby(
     handle: EosHandle,
     options: *const c_void,
     client_data: *mut c_void,
@@ -529,7 +550,7 @@ unsafe extern "win64" fn hk_eos_lobby_create_lobby(
     };
     unsafe { strip_presence_flag(options, offset, 2) };
     let Some(f) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
             &EOS_LOBBY_CREATE_ORIG,
         )
     }) else {
@@ -539,7 +560,7 @@ unsafe extern "win64" fn hk_eos_lobby_create_lobby(
     unsafe { f(handle, options, client_data, callback) };
 }
 
-unsafe extern "win64" fn hk_eos_lobby_join_lobby(
+unsafe extern "system" fn hk_eos_lobby_join_lobby(
     handle: EosHandle,
     options: *const c_void,
     client_data: *mut c_void,
@@ -552,7 +573,7 @@ unsafe extern "win64" fn hk_eos_lobby_join_lobby(
     };
     unsafe { strip_presence_flag(options, offset, 2) };
     let Some(f) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
             &EOS_LOBBY_JOIN_ORIG,
         )
     }) else {
@@ -562,7 +583,7 @@ unsafe extern "win64" fn hk_eos_lobby_join_lobby(
     unsafe { f(handle, options, client_data, callback) };
 }
 
-unsafe extern "win64" fn hk_eos_lobby_join_lobby_by_id(
+unsafe extern "system" fn hk_eos_lobby_join_lobby_by_id(
     handle: EosHandle,
     options: *const c_void,
     client_data: *mut c_void,
@@ -575,7 +596,7 @@ unsafe extern "win64" fn hk_eos_lobby_join_lobby_by_id(
     };
     unsafe { strip_presence_flag(options, offset, 1) };
     let Some(f) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
             &EOS_LOBBY_JOIN_BY_ID_ORIG,
         )
     }) else {
@@ -585,8 +606,61 @@ unsafe extern "win64" fn hk_eos_lobby_join_lobby_by_id(
     unsafe { f(handle, options, client_data, callback) };
 }
 
+unsafe extern "system" fn hk_eos_integrated_platform_set_login_status(
+    _handle: EosHandle,
+    _options: *const c_void,
+) -> EosResult {
+    log_line("EOS_IntegratedPlatform_SetUserLoginStatus -> EOS_Success (suppressed)");
+    EOS_SUCCESS
+}
+
+unsafe extern "system" fn hk_eos_sessions_create_modification(
+    handle: EosHandle,
+    options: *const c_void,
+    out_handle: *mut c_void,
+) -> EosResult {
+    let offset = if std::mem::size_of::<usize>() == 8 {
+        40
+    } else {
+        20
+    };
+    unsafe { strip_presence_flag(options, offset, 1) };
+    let Some(f) = (unsafe {
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void) -> EosResult>(
+            &EOS_SESSIONS_CREATE_MODIFICATION_ORIG,
+        )
+    }) else {
+        log_line("EOS_Sessions_CreateSessionModification original unavailable");
+        return EOS_UNEXPECTED_ERROR;
+    };
+    unsafe { f(handle, options, out_handle) }
+}
+
+unsafe extern "system" fn hk_eos_sessions_join_session(
+    handle: EosHandle,
+    options: *const c_void,
+    client_data: *mut c_void,
+    callback: EosCallback,
+) {
+    let offset = if std::mem::size_of::<usize>() == 8 {
+        32
+    } else {
+        16
+    };
+    unsafe { strip_presence_flag(options, offset, 1) };
+    let Some(f) = (unsafe {
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+            &EOS_SESSIONS_JOIN_ORIG,
+        )
+    }) else {
+        log_line("EOS_Sessions_JoinSession original unavailable");
+        return;
+    };
+    unsafe { f(handle, options, client_data, callback) };
+}
+
 unsafe fn install_export(
-    exports: &PeExports,
+    exports: &Exports,
     name: &'static str,
     replacement: usize,
     original: &AtomicUsize,
@@ -608,30 +682,46 @@ unsafe fn install_export(
     }
 }
 
-unsafe extern "win64" fn hk_eos_get_version() -> *const c_char {
+unsafe extern "system" fn hk_eos_get_version() -> *const c_char {
     log_line("EOS_GetVersion");
-    let Some(f) = original::<unsafe extern "win64" fn() -> *const c_char>(&EOS_GET_VERSION_ORIG)
+    let Some(f) = original::<unsafe extern "system" fn() -> *const c_char>(&EOS_GET_VERSION_ORIG)
     else {
         return b"unknown\0".as_ptr() as *const c_char;
     };
     f()
 }
 
-unsafe extern "win64" fn hk_eos_initialize(options: *const c_void) -> EosResult {
+unsafe extern "system" fn hk_eos_initialize(options: *const c_void) -> EosResult {
     log_line(&format!("EOS_Initialize options={options:p}"));
     let Some(f) =
-        original::<unsafe extern "win64" fn(*const c_void) -> EosResult>(&EOS_INITIALIZE_ORIG)
+        original::<unsafe extern "system" fn(*const c_void) -> EosResult>(&EOS_INITIALIZE_ORIG)
     else {
         return EOS_UNEXPECTED_ERROR;
     };
     f(options)
 }
 
-unsafe extern "win64" fn hk_eos_platform_create(options: *const c_void) -> EosHandle {
+unsafe extern "system" fn hk_eos_platform_create(options: *const c_void) -> EosHandle {
     log_line(&format!("EOS_Platform_Create options={options:p}"));
-    let Some(f) =
-        original::<unsafe extern "win64" fn(*const c_void) -> EosHandle>(&EOS_PLATFORM_CREATE_ORIG)
-    else {
+    if !options.is_null() && std::mem::size_of::<usize>() == 8 {
+        let api_version = unsafe { read_i32(options, 0) };
+        // EOS_Platform_Options gained IntegratedPlatformOptionsContainerHandle
+        // in the 64-bit layout at offset 120 (API >= 12). Nulling it disables
+        // the host integrated-platform bridge cleanly, matching online-fix
+        // compatibility behavior.
+        if api_version >= 12 {
+            let existing = unsafe { read_ptr(options, 120) };
+            if !existing.is_null() {
+                unsafe { write_ptr(options as *mut c_void, 120, null_mut()) };
+                log_line(&format!(
+                    "EOS_Platform_Create cleared IntegratedPlatformOptionsContainerHandle={existing:p} api_version={api_version}"
+                ));
+            }
+        }
+    }
+    let Some(f) = original::<unsafe extern "system" fn(*const c_void) -> EosHandle>(
+        &EOS_PLATFORM_CREATE_ORIG,
+    ) else {
         return null_mut();
     };
     let platform = f(options);
@@ -641,15 +731,15 @@ unsafe extern "win64" fn hk_eos_platform_create(options: *const c_void) -> EosHa
     platform
 }
 
-unsafe extern "win64" fn hk_eos_shutdown() -> EosResult {
+unsafe extern "system" fn hk_eos_shutdown() -> EosResult {
     log_line("EOS_Shutdown");
-    let Some(f) = original::<unsafe extern "win64" fn() -> EosResult>(&EOS_SHUTDOWN_ORIG) else {
+    let Some(f) = original::<unsafe extern "system" fn() -> EosResult>(&EOS_SHUTDOWN_ORIG) else {
         return EOS_SUCCESS;
     };
     f()
 }
 
-unsafe extern "win64" fn hk_eos_platform_tick(handle: EosHandle) {
+unsafe extern "system" fn hk_eos_platform_tick(handle: EosHandle) {
     remember_platform_handle(handle, "EOS_Platform_Tick");
     let count = TICK_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
     if count <= 5 || count % 300 == 0 {
@@ -657,7 +747,7 @@ unsafe extern "win64" fn hk_eos_platform_tick(handle: EosHandle) {
             "EOS_Platform_Tick handle={handle:p} count={count}"
         ));
     }
-    let Some(f) = original::<unsafe extern "win64" fn(EosHandle)>(&EOS_PLATFORM_TICK_ORIG) else {
+    let Some(f) = original::<unsafe extern "system" fn(EosHandle)>(&EOS_PLATFORM_TICK_ORIG) else {
         return;
     };
     f(handle);
@@ -667,13 +757,13 @@ unsafe extern "win64" fn hk_eos_platform_tick(handle: EosHandle) {
     process_account_portal_fallback_timeout(count);
 }
 
-unsafe extern "win64" fn hk_eos_platform_get_desktop_crossplay_status(
+unsafe extern "system" fn hk_eos_platform_get_desktop_crossplay_status(
     handle: EosHandle,
     options: *const c_void,
     out_desktop_crossplay_status_info: *mut c_void,
 ) -> EosResult {
     let Some(f) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void) -> EosResult,
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void) -> EosResult,
     >(&EOS_PLATFORM_GET_DESKTOP_CROSSPLAY_STATUS_ORIG) else {
         return EOS_UNEXPECTED_ERROR;
     };
@@ -687,7 +777,7 @@ unsafe extern "win64" fn hk_eos_platform_get_desktop_crossplay_status(
     result
 }
 
-unsafe extern "win64" fn hk_eos_auth_login(
+unsafe extern "system" fn hk_eos_auth_login(
     handle: EosHandle,
     options: *const c_void,
     client_data: *mut c_void,
@@ -701,7 +791,7 @@ unsafe extern "win64" fn hk_eos_auth_login(
     ));
     log_auth_login_options(options);
     let Some(f) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_AUTH_LOGIN_ORIG) else {
         return;
     };
@@ -723,7 +813,7 @@ unsafe extern "win64" fn hk_eos_auth_login(
     );
 }
 
-unsafe extern "win64" fn hk_eos_connect_login(
+unsafe extern "system" fn hk_eos_connect_login(
     handle: EosHandle,
     options: *const c_void,
     client_data: *mut c_void,
@@ -738,7 +828,7 @@ unsafe extern "win64" fn hk_eos_connect_login(
     log_connect_login_options(options);
     let connect_credentials_type = connect_login_credentials_type(options);
     let Some(f) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_CONNECT_LOGIN_ORIG) else {
         return;
     };
@@ -756,7 +846,7 @@ unsafe extern "win64" fn hk_eos_connect_login(
     );
 }
 
-unsafe extern "win64" fn hk_eos_connect_create_user(
+unsafe extern "system" fn hk_eos_connect_create_user(
     handle: EosHandle,
     options: *const c_void,
     client_data: *mut c_void,
@@ -769,7 +859,7 @@ unsafe extern "win64" fn hk_eos_connect_create_user(
             .unwrap_or(std::ptr::null())
     ));
     let Some(f) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_CONNECT_CREATE_USER_ORIG) else {
         return;
     };
@@ -787,7 +877,7 @@ unsafe extern "win64" fn hk_eos_connect_create_user(
     );
 }
 
-unsafe extern "win64" fn hk_eos_connect_get_logged_in_user_by_index(
+unsafe extern "system" fn hk_eos_connect_get_logged_in_user_by_index(
     handle: EosHandle,
     index: i32,
 ) -> EosHandle {
@@ -799,7 +889,7 @@ unsafe extern "win64" fn hk_eos_connect_get_logged_in_user_by_index(
         return user_id;
     }
 
-    let Some(f) = original::<unsafe extern "win64" fn(EosHandle, i32) -> EosHandle>(
+    let Some(f) = original::<unsafe extern "system" fn(EosHandle, i32) -> EosHandle>(
         &EOS_CONNECT_GET_LOGGED_IN_USER_BY_INDEX_ORIG,
     ) else {
         return null_mut();
@@ -807,8 +897,8 @@ unsafe extern "win64" fn hk_eos_connect_get_logged_in_user_by_index(
     f(handle, index)
 }
 
-unsafe extern "win64" fn hk_eos_connect_get_logged_in_users_count(handle: EosHandle) -> i32 {
-    let original_count = original::<unsafe extern "win64" fn(EosHandle) -> i32>(
+unsafe extern "system" fn hk_eos_connect_get_logged_in_users_count(handle: EosHandle) -> i32 {
+    let original_count = original::<unsafe extern "system" fn(EosHandle) -> i32>(
         &EOS_CONNECT_GET_LOGGED_IN_USERS_COUNT_ORIG,
     )
     .map(|f| f(handle))
@@ -822,7 +912,7 @@ unsafe extern "win64" fn hk_eos_connect_get_logged_in_users_count(handle: EosHan
     original_count
 }
 
-unsafe extern "win64" fn hk_eos_connect_get_login_status(
+unsafe extern "system" fn hk_eos_connect_get_login_status(
     handle: EosHandle,
     local_user_id: EosHandle,
 ) -> i32 {
@@ -835,7 +925,7 @@ unsafe extern "win64" fn hk_eos_connect_get_login_status(
         return EOS_LS_LOGGED_IN;
     }
 
-    let Some(f) = original::<unsafe extern "win64" fn(EosHandle, EosHandle) -> i32>(
+    let Some(f) = original::<unsafe extern "system" fn(EosHandle, EosHandle) -> i32>(
         &EOS_CONNECT_GET_LOGIN_STATUS_ORIG,
     ) else {
         return 0;
@@ -843,12 +933,12 @@ unsafe extern "win64" fn hk_eos_connect_get_login_status(
     f(handle, local_user_id)
 }
 
-unsafe extern "win64" fn hk_eos_product_user_id_from_string(value: *const c_char) -> EosHandle {
+unsafe extern "system" fn hk_eos_product_user_id_from_string(value: *const c_char) -> EosHandle {
     if cstr_eq(value, SYNTHETIC_PRODUCT_USER_ID_STRING) {
         return synthetic_product_user_id();
     }
 
-    let Some(f) = original::<unsafe extern "win64" fn(*const c_char) -> EosHandle>(
+    let Some(f) = original::<unsafe extern "system" fn(*const c_char) -> EosHandle>(
         &EOS_PRODUCT_USER_ID_FROM_STRING_ORIG,
     ) else {
         return null_mut();
@@ -856,27 +946,27 @@ unsafe extern "win64" fn hk_eos_product_user_id_from_string(value: *const c_char
     f(value)
 }
 
-unsafe extern "win64" fn hk_eos_product_user_id_is_valid(product_user_id: EosHandle) -> i32 {
+unsafe extern "system" fn hk_eos_product_user_id_is_valid(product_user_id: EosHandle) -> i32 {
     if is_synthetic_product_user_id(product_user_id) {
         return EOS_TRUE;
     }
 
     let Some(f) =
-        original::<unsafe extern "win64" fn(EosHandle) -> i32>(&EOS_PRODUCT_USER_ID_IS_VALID_ORIG)
+        original::<unsafe extern "system" fn(EosHandle) -> i32>(&EOS_PRODUCT_USER_ID_IS_VALID_ORIG)
     else {
         return 0;
     };
     f(product_user_id)
 }
 
-unsafe extern "win64" fn hk_eos_product_user_id_to_string(
+unsafe extern "system" fn hk_eos_product_user_id_to_string(
     product_user_id: EosHandle,
     out_buffer: *mut c_char,
     in_out_buffer_length: *mut i32,
 ) -> EosResult {
     if !is_synthetic_product_user_id(product_user_id) {
         let Some(f) = original::<
-            unsafe extern "win64" fn(EosHandle, *mut c_char, *mut i32) -> EosResult,
+            unsafe extern "system" fn(EosHandle, *mut c_char, *mut i32) -> EosResult,
         >(&EOS_PRODUCT_USER_ID_TO_STRING_ORIG) else {
             return EOS_UNEXPECTED_ERROR;
         };
@@ -923,7 +1013,7 @@ unsafe extern "win64" fn hk_eos_product_user_id_to_string(
     EOS_SUCCESS
 }
 
-unsafe extern "win64" fn logged_callback(info: *const c_void) {
+unsafe extern "system" fn logged_callback(info: *const c_void) {
     if info.is_null() {
         log_line("EOS callback info=null");
         return;
@@ -1093,7 +1183,7 @@ fn process_pending_device_id_fallback(tick: u32) {
         return;
     };
     let Some(create_device_id) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
             &EOS_CONNECT_CREATE_DEVICE_ID,
         )
     }) else {
@@ -1149,7 +1239,7 @@ fn process_device_id_fallback_timeout(tick: u32) {
     deliver_connect_failure(active.state);
 }
 
-unsafe extern "win64" fn device_id_create_callback(info: *const c_void) {
+unsafe extern "system" fn device_id_create_callback(info: *const c_void) {
     if info.is_null() {
         log_line("Device ID create callback info=null");
         return;
@@ -1183,7 +1273,7 @@ unsafe extern "win64" fn device_id_create_callback(info: *const c_void) {
 
 unsafe fn retry_connect_with_device_id(state: ConnectAuthFallbackState) {
     let Some(connect_login) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_CONNECT_LOGIN_ORIG) else {
         log_line("Device ID fallback could not retry: EOS_Connect_Login unavailable");
         let _ = take_active_device_id();
@@ -1225,7 +1315,7 @@ unsafe fn retry_connect_with_device_id(state: ConnectAuthFallbackState) {
     );
 }
 
-unsafe extern "win64" fn device_id_connect_retry_callback(info: *const c_void) {
+unsafe extern "system" fn device_id_connect_retry_callback(info: *const c_void) {
     if info.is_null() {
         log_line("Device ID Connect retry callback info=null");
         return;
@@ -1268,7 +1358,7 @@ unsafe fn create_user_for_device_id(
     continuance_token: *mut c_void,
 ) {
     let Some(create_user) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_CONNECT_CREATE_USER_ORIG) else {
         log_line(
             "Device ID fallback has continuance token, but EOS_Connect_CreateUser is unavailable",
@@ -1297,7 +1387,7 @@ unsafe fn create_user_for_device_id(
     );
 }
 
-unsafe extern "win64" fn device_id_create_user_callback(info: *const c_void) {
+unsafe extern "system" fn device_id_create_user_callback(info: *const c_void) {
     if info.is_null() {
         log_line("Device ID CreateUser callback info=null");
         return;
@@ -1433,7 +1523,7 @@ fn platform_auth_handle() -> Option<EosHandle> {
         return None;
     }
     let Some(f) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle) -> EosHandle>(
+        original::<unsafe extern "system" fn(EosHandle) -> EosHandle>(
             &EOS_PLATFORM_GET_AUTH_INTERFACE,
         )
     }) else {
@@ -1456,7 +1546,7 @@ fn process_pending_account_portal_fallback(tick: u32) {
         return;
     };
     let Some(auth_login) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
             &EOS_AUTH_LOGIN_ORIG,
         )
     }) else {
@@ -1510,7 +1600,7 @@ fn process_account_portal_fallback_timeout(tick: u32) {
     deliver_connect_failure(active.state);
 }
 
-unsafe extern "win64" fn account_portal_fallback_callback(info: *const c_void) {
+unsafe extern "system" fn account_portal_fallback_callback(info: *const c_void) {
     if info.is_null() {
         log_line("Account Portal fallback callback info=null");
         return;
@@ -1541,7 +1631,7 @@ unsafe extern "win64" fn account_portal_fallback_callback(info: *const c_void) {
     }
 
     let Some(copy_id_token) = original::<
-        unsafe extern "win64" fn(
+        unsafe extern "system" fn(
             EosHandle,
             *const AuthCopyIdTokenOptions,
             *mut *mut AuthIdToken,
@@ -1578,7 +1668,7 @@ unsafe fn retry_connect_with_epic_id_token(
     id_token: *mut AuthIdToken,
 ) {
     let Some(connect_login) = original::<
-        unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
+        unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_CONNECT_LOGIN_ORIG) else {
         log_line("Account Portal fallback has ID token, but EOS_Connect_Login is unavailable");
         release_id_token(id_token);
@@ -1621,7 +1711,7 @@ unsafe fn retry_connect_with_epic_id_token(
     );
 }
 
-unsafe extern "win64" fn connect_retry_callback(info: *const c_void) {
+unsafe extern "system" fn connect_retry_callback(info: *const c_void) {
     if info.is_null() {
         log_line("Account Portal Connect retry callback info=null");
         return;
@@ -1714,7 +1804,7 @@ fn release_id_token(id_token: *mut AuthIdToken) {
         return;
     }
     let Some(release) = (unsafe {
-        original::<unsafe extern "win64" fn(*mut AuthIdToken)>(&EOS_AUTH_ID_TOKEN_RELEASE)
+        original::<unsafe extern "system" fn(*mut AuthIdToken)>(&EOS_AUTH_ID_TOKEN_RELEASE)
     }) else {
         return;
     };
@@ -1781,9 +1871,12 @@ fn log_auth_login_options(options: *const c_void) {
 }
 
 fn force_account_portal_enabled() -> bool {
-    std::env::var_os("SF_EOS_FORCE_ACCOUNT_PORTAL").map_or(true, |v| {
+    std::env::var_os("SF_EOS_FORCE_ACCOUNT_PORTAL").is_some_and(|v| {
         let v = v.to_string_lossy();
-        !(v == "0" || v.eq_ignore_ascii_case("false"))
+        matches!(
+            v.trim(),
+            "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"
+        )
     })
 }
 
@@ -1883,7 +1976,7 @@ fn log_desktop_crossplay_status(platform: EosHandle) {
     }
 
     let Some(f) = (unsafe {
-        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void) -> EosResult>(
+        original::<unsafe extern "system" fn(EosHandle, *const c_void, *mut c_void) -> EosResult>(
             &EOS_PLATFORM_GET_DESKTOP_CROSSPLAY_STATUS_ORIG,
         )
     }) else {
@@ -2035,7 +2128,7 @@ fn result_name(result: EosResult) -> String {
     if addr == 0 {
         return fallback_result_name(result).to_string();
     }
-    let f: unsafe extern "win64" fn(EosResult) -> *const c_char = unsafe { transmute(addr) };
+    let f: unsafe extern "system" fn(EosResult) -> *const c_char = unsafe { transmute(addr) };
     let ptr = unsafe { f(result) };
     if ptr.is_null() {
         return fallback_result_name(result).to_string();
@@ -2065,6 +2158,13 @@ fn fallback_result_name(result: EosResult) -> &'static str {
     }
 }
 
+fn is_eos_module_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let windows = lower.contains("eossdk-win64-shipping.dll") && !lower.contains("_o.dll");
+    let linux = lower.contains("libeossdk-linux-shipping.so") && !lower.contains("_o.so");
+    windows || linux
+}
+
 #[cfg(target_os = "linux")]
 fn find_eos_module() -> Option<ModuleMapping> {
     let maps = read_to_string("/proc/self/maps").ok()?;
@@ -2073,8 +2173,7 @@ fn find_eos_module() -> Option<ModuleMapping> {
         let Some(entry) = parse_map_line(line) else {
             continue;
         };
-        let lower = entry.path.to_ascii_lowercase();
-        if !lower.contains("eossdk-win64-shipping.dll") || lower.contains("_o.dll") {
+        if !is_eos_module_path(&entry.path) {
             continue;
         }
         match found.as_mut() {
@@ -2231,6 +2330,77 @@ impl PeExports {
             return Some(self.base + func_rva as usize);
         }
         None
+    }
+}
+
+enum Exports {
+    Pe(PeExports),
+    #[cfg(target_os = "linux")]
+    Elf(ElfExports),
+}
+
+impl Exports {
+    unsafe fn parse(module: &ModuleMapping) -> Result<Self, String> {
+        let lower = module.path.to_ascii_lowercase();
+        if lower.ends_with(".dll") {
+            return unsafe { PeExports::parse(module.base) }.map(Exports::Pe);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            return unsafe { ElfExports::parse(&module.path) }.map(Exports::Elf);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err(format!("unsupported EOS module type: {}", module.path))
+        }
+    }
+
+    unsafe fn find(&self, name: &str) -> Option<usize> {
+        match self {
+            Exports::Pe(exports) => unsafe { exports.find(name) },
+            #[cfg(target_os = "linux")]
+            Exports::Elf(exports) => unsafe { exports.find(name) },
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct ElfExports {
+    handle: *mut c_void,
+}
+
+#[cfg(target_os = "linux")]
+impl ElfExports {
+    unsafe fn parse(path: &str) -> Result<Self, String> {
+        let c_path = CString::new(path).map_err(|_| "EOS module path contains NUL".to_string())?;
+        // RTLD_NOLOAD (0x4 on glibc) returns the already-mapped library handle
+        // without running a second copy of its constructors.
+        const RTLD_NOLOAD: libc::c_int = 0x00004;
+        let mut handle = unsafe {
+            libc::dlopen(
+                c_path.as_ptr(),
+                libc::RTLD_LAZY | libc::RTLD_LOCAL | RTLD_NOLOAD,
+            )
+        };
+        if handle.is_null() {
+            handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        }
+        if handle.is_null() {
+            return Err(format!("dlopen failed for EOS module {path}"));
+        }
+        Ok(Self { handle })
+    }
+
+    unsafe fn find(&self, name: &str) -> Option<usize> {
+        let Ok(c_name) = CString::new(name) else {
+            return None;
+        };
+        let addr = unsafe { libc::dlsym(self.handle, c_name.as_ptr()) };
+        if addr.is_null() {
+            None
+        } else {
+            Some(addr as usize)
+        }
     }
 }
 
@@ -2475,6 +2645,9 @@ mod tests {
         EOS_LOBBY_CREATE_ORIG.store(0, Ordering::Release);
         EOS_LOBBY_JOIN_ORIG.store(0, Ordering::Release);
         EOS_LOBBY_JOIN_BY_ID_ORIG.store(0, Ordering::Release);
+        EOS_INTEGRATED_PLATFORM_SET_LOGIN_STATUS_ORIG.store(0, Ordering::Release);
+        EOS_SESSIONS_CREATE_MODIFICATION_ORIG.store(0, Ordering::Release);
+        EOS_SESSIONS_JOIN_ORIG.store(0, Ordering::Release);
         *PENDING_DEVICE_ID_FALLBACK
             .get_or_init(|| parking_lot::Mutex::new(None))
             .lock() = None;
@@ -2487,6 +2660,17 @@ mod tests {
         *ACTIVE_AUTH_FALLBACK
             .get_or_init(|| parking_lot::Mutex::new(None))
             .lock() = None;
+    }
+
+    #[test]
+    fn eos_module_path_matches_windows_dll_and_linux_so_only() {
+        assert!(is_eos_module_path("/home/u/EOSSDK-Win64-Shipping.dll"));
+        assert!(is_eos_module_path(
+            "/home/u/Engine/Binaries/Linux/libEOSSDK-Linux-Shipping.so"
+        ));
+        assert!(!is_eos_module_path("/home/u/EOSSDK-Win64-Shipping_o.dll"));
+        assert!(!is_eos_module_path("/home/u/libEOSSDK-Linux-Shipping_o.so"));
+        assert!(!is_eos_module_path("/home/u/libsteam_api.so"));
     }
 
     #[test]
@@ -2792,18 +2976,18 @@ mod tests {
         DEVICE_OPTIONS_API.store(0, Ordering::Release);
         DEVICE_USERLOGIN_API.store(0, Ordering::Release);
 
-        unsafe extern "win64" fn game_cb(info: *const c_void) {
+        unsafe extern "system" fn game_cb(info: *const c_void) {
             let prefix = &*(info as *const CallbackInfoPrefix);
             CALLBACK_CALLS.fetch_add(1, Ordering::AcqRel);
             CALLBACK_RESULT.store(prefix.result_code as u32, Ordering::Release);
             CALLBACK_CLIENT_DATA.store(prefix.client_data as usize, Ordering::Release);
         }
 
-        unsafe extern "win64" fn mock_tick(_handle: EosHandle) {}
+        unsafe extern "system" fn mock_tick(_handle: EosHandle) {}
 
         // Original Connect_Login: first call (Steam ticket) fails with 7000;
         // second call (Device ID after fallback) succeeds with a fake user.
-        unsafe extern "win64" fn mock_connect_login(
+        unsafe extern "system" fn mock_connect_login(
             _handle: EosHandle,
             options: *const c_void,
             client_data: *mut c_void,
@@ -2848,7 +3032,7 @@ mod tests {
         }
 
         static DEVICE_CALLBACK_INVOKED: AtomicU32 = AtomicU32::new(0);
-        unsafe extern "win64" fn mock_create_device_id(
+        unsafe extern "system" fn mock_create_device_id(
             _handle: EosHandle,
             _options: *const c_void,
             client_data: *mut c_void,
@@ -2981,7 +3165,7 @@ mod tests {
         GAME_CLIENT_DATA.store(0, Ordering::Release);
         GAME_USER_ID.store(0, Ordering::Release);
 
-        unsafe extern "win64" fn game_cb(info: *const c_void) {
+        unsafe extern "system" fn game_cb(info: *const c_void) {
             let prefix = &*(info as *const CallbackInfoPrefix);
             let detail = &*(info as *const ConnectLoginCallbackInfo);
             GAME_CALLS.fetch_add(1, Ordering::AcqRel);
@@ -2990,13 +3174,13 @@ mod tests {
             GAME_USER_ID.store(detail.local_user_id as usize, Ordering::Release);
         }
 
-        unsafe extern "win64" fn mock_tick(_handle: EosHandle) {}
+        unsafe extern "system" fn mock_tick(_handle: EosHandle) {}
 
-        unsafe extern "win64" fn mock_get_auth_interface(_handle: EosHandle) -> EosHandle {
+        unsafe extern "system" fn mock_get_auth_interface(_handle: EosHandle) -> EosHandle {
             0xA0 as EosHandle
         }
 
-        unsafe extern "win64" fn mock_auth_login(
+        unsafe extern "system" fn mock_auth_login(
             _handle: EosHandle,
             options: *const c_void,
             client_data: *mut c_void,
@@ -3024,7 +3208,7 @@ mod tests {
 
         static JWT: &[u8] = b"epic-id-token\0";
 
-        unsafe extern "win64" fn mock_copy_id_token(
+        unsafe extern "system" fn mock_copy_id_token(
             _handle: EosHandle,
             options: *const AuthCopyIdTokenOptions,
             out_token: *mut *mut AuthIdToken,
@@ -3039,14 +3223,14 @@ mod tests {
             EOS_SUCCESS
         }
 
-        unsafe extern "win64" fn mock_release_id_token(token: *mut AuthIdToken) {
+        unsafe extern "system" fn mock_release_id_token(token: *mut AuthIdToken) {
             AUTH_RELEASE_CALLS.fetch_add(1, Ordering::AcqRel);
             if !token.is_null() {
                 drop(Box::from_raw(token));
             }
         }
 
-        unsafe extern "win64" fn mock_connect_login(
+        unsafe extern "system" fn mock_connect_login(
             _handle: EosHandle,
             options: *const c_void,
             client_data: *mut c_void,
@@ -3157,17 +3341,17 @@ mod tests {
         PENDING_CLIENT_DATA.store(0, Ordering::Release);
         PENDING_CALLBACK.store(0, Ordering::Release);
 
-        unsafe extern "win64" fn game_cb(info: *const c_void) {
+        unsafe extern "system" fn game_cb(info: *const c_void) {
             let prefix = &*(info as *const CallbackInfoPrefix);
             GAME_CALLS.fetch_add(1, Ordering::AcqRel);
             GAME_RESULT.store(prefix.result_code as u32, Ordering::Release);
             GAME_CLIENT_DATA.store(prefix.client_data as usize, Ordering::Release);
         }
-        unsafe extern "win64" fn mock_tick(_handle: EosHandle) {}
-        unsafe extern "win64" fn mock_get_auth_interface(_handle: EosHandle) -> EosHandle {
+        unsafe extern "system" fn mock_tick(_handle: EosHandle) {}
+        unsafe extern "system" fn mock_get_auth_interface(_handle: EosHandle) -> EosHandle {
             0xA0 as EosHandle
         }
-        unsafe extern "win64" fn mock_auth_login(
+        unsafe extern "system" fn mock_auth_login(
             _handle: EosHandle,
             _options: *const c_void,
             client_data: *mut c_void,
@@ -3180,7 +3364,7 @@ mod tests {
                 Ordering::Release,
             );
         }
-        unsafe extern "win64" fn mock_connect_login(
+        unsafe extern "system" fn mock_connect_login(
             _handle: EosHandle,
             _options: *const c_void,
             client_data: *mut c_void,
@@ -3245,7 +3429,7 @@ mod tests {
         );
         // Late EOS callback arrives after timeout: must be dropped silently.
         unsafe {
-            let callback: unsafe extern "win64" fn(*const c_void) =
+            let callback: unsafe extern "system" fn(*const c_void) =
                 std::mem::transmute(PENDING_CALLBACK.load(Ordering::Acquire));
             let mut info = AuthLoginCallbackInfo {
                 result_code: EOS_SUCCESS,
@@ -3264,5 +3448,33 @@ mod tests {
         std::env::remove_var("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK");
         std::env::remove_var("SF_EOS_FORCE_ACCOUNT_PORTAL");
         reset_global_state();
+    }
+    #[test]
+    fn account_portal_force_is_opt_in_only() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        std::env::remove_var("SF_EOS_FORCE_ACCOUNT_PORTAL");
+        assert!(!force_account_portal_enabled());
+        std::env::set_var("SF_EOS_FORCE_ACCOUNT_PORTAL", "0");
+        assert!(!force_account_portal_enabled());
+        std::env::set_var("SF_EOS_FORCE_ACCOUNT_PORTAL", "1");
+        assert!(force_account_portal_enabled());
+        std::env::remove_var("SF_EOS_FORCE_ACCOUNT_PORTAL");
+    }
+
+    #[test]
+    fn platform_options_integrated_container_offset_is_version_gated() {
+        let mut options = [0u8; 128];
+        unsafe {
+            write_i32(options.as_mut_ptr() as *mut c_void, 0, 12);
+            write_ptr(
+                options.as_mut_ptr() as *mut c_void,
+                120,
+                0x1234 as *mut c_void,
+            );
+        }
+        assert_eq!(
+            unsafe { read_ptr(options.as_ptr() as *const c_void, 120) },
+            0x1234 as *mut c_void
+        );
     }
 }

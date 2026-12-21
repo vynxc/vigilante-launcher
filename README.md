@@ -58,10 +58,12 @@ injector and copy the resulting `.so` there before building the app.
   in the background. The injector has a persistent crash-loop guard under
   `~/.local/state/steam-freebooter/` and fails open (skips hooks) after repeated
   rapid restarts.
-- **Automatic launch fixes**: the injector detects EOSSDK DLLs in the game
-  install/working directory and applies EOS hooks automatically; Spacewar
-  compatdata/identity rewrites are applied automatically when a launch is
-  resolved to a managed app. `force_offline` semantics remain config-compatible.
+- **Automatic launch fixes**: the injector hooks `CUser::SpawnProcess` to rewrite
+  the launch `CGameID` to Spacewar (480) for both native Linux and Proton games,
+  then rewrites Proton compatdata/identity env as needed. EOS is detected
+  automatically for Windows EOS DLLs under Proton and for native
+  `libEOSSDK-Linux-Shipping.so` libraries; hooks are applied in-memory.
+  `force_offline` semantics remain config-compatible.
 - **EOS version handling**: native EOS hooks dispatch on the caller's
   `ApiVersion`, use pointer-width-correct layout helpers, validate supported
   API versions, and pass through unknown versions instead of corrupting memory.

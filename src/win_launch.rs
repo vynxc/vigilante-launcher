@@ -10,8 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, Entry};
+use crate::launch_fix::plan_spawn_process_ids;
+pub use crate::launch_fix::{game_id_app_id, rewrite_game_id_app_id, SPACEWAR_APP_ID};
 
-pub const SPACEWAR_APP_ID: u32 = 480;
 const EOS_DLL_NAMES: [&str; 2] = ["EOSSDK-Win64-Shipping.dll", "EOSSDK-Win32-Shipping.dll"];
 const EOS_SCAN_MAX_DEPTH: usize = 10;
 const EOS_SCAN_MAX_DIRS: usize = 4096;
@@ -44,14 +45,6 @@ pub struct SpawnProcessPlan {
     pub effective_un_app_id: u32,
     pub rewrite_to_spacewar: bool,
     pub launch: WindowsLaunchPlan,
-}
-
-pub fn game_id_app_id(raw: u64) -> u32 {
-    (raw as u32) & 0x00FF_FFFF
-}
-
-pub fn rewrite_game_id_app_id(raw: u64, app_id: u32) -> u64 {
-    (raw & !0x00FF_FFFFu64) | u64::from(app_id & 0x00FF_FFFF)
 }
 
 fn steam_entry(cfg: &Config, app_id: u32) -> Option<&crate::config::SteamEntry> {
@@ -126,21 +119,13 @@ pub fn plan_spawn_process(
         un_app_id
     };
     let launch = plan_windows_launch(cfg, real_app_id, working_dir, extra_install_dir);
-    let rewrite_to_spacewar = launch.spacewar_fix && real_app_id != SPACEWAR_APP_ID;
+    let ids = plan_spawn_process_ids(launch.spacewar_fix, raw_game_id, un_app_id);
     SpawnProcessPlan {
-        real_app_id,
-        original_game_id: raw_game_id,
-        effective_game_id: if rewrite_to_spacewar {
-            rewrite_game_id_app_id(raw_game_id, SPACEWAR_APP_ID)
-        } else {
-            raw_game_id
-        },
-        effective_un_app_id: if rewrite_to_spacewar {
-            SPACEWAR_APP_ID
-        } else {
-            un_app_id
-        },
-        rewrite_to_spacewar,
+        real_app_id: ids.real_app_id,
+        original_game_id: ids.original_game_id,
+        effective_game_id: ids.effective_game_id,
+        effective_un_app_id: ids.effective_un_app_id,
+        rewrite_to_spacewar: ids.rewrite_to_spacewar,
         launch,
     }
 }
@@ -179,8 +164,6 @@ pub fn epic_env_pairs(
     let mut pairs = vec![
         ("SF_EPIC_FIX_APP_ID", plan.real_app_id.to_string()),
         ("SF_EOS_HAS_DLL", "1".to_string()),
-        ("SF_EOS_FORCE_ACCOUNT_PORTAL", "1".to_string()),
-        ("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK", "1".to_string()),
         ("SF_EPIC_FIX", "1".to_string()),
     ];
     if let Some(log_path) = eos_log_path {
@@ -381,10 +364,10 @@ mod tests {
         );
         assert_eq!(env_value(&env, "SF_EPIC_FIX_APP_ID"), Some("4704690"));
         assert_eq!(env_value(&env, "SF_EOS_HAS_DLL"), Some("1"));
-        assert_eq!(env_value(&env, "SF_EOS_FORCE_ACCOUNT_PORTAL"), Some("1"));
+        assert_eq!(env_value(&env, "SF_EOS_FORCE_ACCOUNT_PORTAL"), None);
         assert_eq!(
             env_value(&env, "SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK"),
-            Some("1")
+            None
         );
         assert_eq!(env_value(&env, "SF_EPIC_FIX"), Some("1"));
         assert_eq!(
