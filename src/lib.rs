@@ -10,9 +10,13 @@ pub mod manifest;
 pub mod platform;
 pub mod requestcode;
 pub mod runtime;
+pub mod spacewar;
 pub mod steam;
 pub mod steam_adapter;
 pub mod steam_persistence;
 pub mod steamstub;
 
 pub use runtime::RuntimeIndex;
+pub mod win64_patterns;
+pub mod win_launch;
+pub mod windows_support;

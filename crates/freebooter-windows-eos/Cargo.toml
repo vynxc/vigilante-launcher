@@ -1,0 +1,14 @@
+[package]
+name = "freebooter-windows-eos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Windows EOS SDK hook DLL injected into game processes"
+[lib]
+name = "vigilante_eos"
+crate-type = ["cdylib"]
+[dependencies]
+freebooter-eos = { path = "../freebooter-eos" }
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading"] }

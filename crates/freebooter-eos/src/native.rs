@@ -1,5 +1,7 @@
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::fs::{read_to_string, OpenOptions};
+#[cfg(target_os = "linux")]
+use std::fs::read_to_string;
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::mem::transmute;
 use std::ptr::null_mut;
@@ -18,21 +20,32 @@ const EOS_SUCCESS: EosResult = 0;
 const EOS_UNEXPECTED_ERROR: EosResult = 1;
 const EOS_INVALID_USER: EosResult = 3;
 const EOS_DUPLICATE_NOT_ALLOWED: EosResult = 24;
+#[allow(dead_code)]
 const EOS_CONNECT_EXTERNAL_TOKEN_VALIDATION_FAILED: EosResult = 7000;
 const EOS_AUTH_LOGIN_API_LATEST: i32 = 3;
+#[allow(dead_code)]
 const EOS_AUTH_CREDENTIALS_API_LATEST: i32 = 4;
 const EOS_AUTH_COPY_ID_TOKEN_API_LATEST: i32 = 1;
 const EOS_CONNECT_LOGIN_API_LATEST: i32 = 2;
 const EOS_CONNECT_CREDENTIALS_API_LATEST: i32 = 1;
 const EOS_CONNECT_CREATE_USER_API_LATEST: i32 = 1;
 const EOS_CONNECT_CREATE_DEVICE_ID_API_LATEST: i32 = 1;
+#[allow(dead_code)]
 const EOS_CONNECT_USER_LOGIN_INFO_API_LATEST: i32 = 2;
 const EOS_AS_BASIC_PROFILE: i32 = 0x1;
 const EOS_LCT_ACCOUNT_PORTAL: i32 = 6;
 const EOS_LCT_EXTERNAL_AUTH: i32 = 7;
+const EOS_ECT_STEAM_APP_TICKET: i32 = 1;
 const EOS_ECT_DEVICEID_ACCESS_TOKEN: i32 = 10;
 const EOS_ECT_EPIC_ID_TOKEN: i32 = 16;
 const EOS_ECT_STEAM_SESSION_TICKET: i32 = 18;
+/// API versions used for synthetic requests. These are supported by every EOS
+/// SDK that provides the corresponding structs (API 3 credentials + API 2
+/// login existed since EOS SDK 1.10; UserLoginInfo API 1 is the widest).
+const EOS_AUTH_CREDENTIALS_API_COMPAT: i32 = 3;
+const EOS_AUTH_LOGIN_API_COMPAT: i32 = 2;
+const EOS_CONNECT_USER_LOGIN_INFO_API_COMPAT: i32 = 1;
+const EOS_CANCELED: EosResult = 17;
 const EOS_LS_LOGGED_IN: i32 = 2;
 const EOS_TRUE: i32 = 1;
 const SYNTHETIC_PRODUCT_USER_ID_STRING: &[u8] = b"0002a5fb000000000000000000000001";
@@ -67,8 +80,12 @@ static EOS_PRODUCT_USER_ID_FROM_STRING_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EOS_PRODUCT_USER_ID_IS_VALID_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EOS_PRODUCT_USER_ID_TO_STRING_ORIG: AtomicUsize = AtomicUsize::new(0);
 static EOS_ERESULT_TO_STRING: AtomicUsize = AtomicUsize::new(0);
+static EOS_INTEGRATED_PLATFORM_ADD_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EOS_LOBBY_CREATE_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EOS_LOBBY_JOIN_ORIG: AtomicUsize = AtomicUsize::new(0);
+static EOS_LOBBY_JOIN_BY_ID_ORIG: AtomicUsize = AtomicUsize::new(0);
 
-static PLATFORM: OnceLock<usize> = OnceLock::new();
+static PLATFORM: AtomicUsize = AtomicUsize::new(0);
 static DETOURS: OnceLock<Mutex<Vec<Detour>>> = OnceLock::new();
 static PENDING_DEVICE_ID_FALLBACK: OnceLock<Mutex<Option<Box<DeviceIdFallbackRequest>>>> =
     OnceLock::new();
@@ -262,8 +279,8 @@ struct AuthCredentialsLayout {
     id: usize,
     token: usize,
     credential_type: usize,
-    system_auth_credentials_options: usize,
-    external_type: usize,
+    system_auth_credentials_options: Option<usize>,
+    external_type: Option<usize>,
     size: usize,
 }
 
@@ -435,8 +452,137 @@ unsafe fn install_hooks(module: &ModuleMapping) -> Result<(), String> {
         hk_eos_product_user_id_to_string as *const () as usize,
         &EOS_PRODUCT_USER_ID_TO_STRING_ORIG,
     );
+    // Optional hooks that materially improve online-fix / device-ID style
+    // multiplayer compatibility. Missing exports in older SDKs are harmless.
+    install_export(
+        &exports,
+        "EOS_IntegratedPlatformOptionsContainer_Add",
+        hk_eos_integrated_platform_add as *const () as usize,
+        &EOS_INTEGRATED_PLATFORM_ADD_ORIG,
+    );
+    install_export(
+        &exports,
+        "EOS_Lobby_CreateLobby",
+        hk_eos_lobby_create_lobby as *const () as usize,
+        &EOS_LOBBY_CREATE_ORIG,
+    );
+    install_export(
+        &exports,
+        "EOS_Lobby_JoinLobby",
+        hk_eos_lobby_join_lobby as *const () as usize,
+        &EOS_LOBBY_JOIN_ORIG,
+    );
+    install_export(
+        &exports,
+        "EOS_Lobby_JoinLobbyById",
+        hk_eos_lobby_join_lobby_by_id as *const () as usize,
+        &EOS_LOBBY_JOIN_BY_ID_ORIG,
+    );
 
     Ok(())
+}
+
+fn is_steam_credential_type(credential_type: i32) -> bool {
+    matches!(
+        credential_type,
+        EOS_ECT_STEAM_APP_TICKET | EOS_ECT_STEAM_SESSION_TICKET
+    )
+}
+
+fn connect_login_should_fallback(result: EosResult, credential_type: i32) -> bool {
+    is_steam_credential_type(credential_type) && result != EOS_SUCCESS && result != EOS_CANCELED
+}
+
+unsafe fn strip_presence_flag(options: *const c_void, offset: usize, min_api_version: i32) {
+    if options.is_null() {
+        return;
+    }
+    let api_version = read_i32(options, 0);
+    if api_version < min_api_version {
+        return;
+    }
+    write_i32(options as *mut c_void, offset, 0);
+}
+
+unsafe extern "win64" fn hk_eos_integrated_platform_add(
+    _handle: EosHandle,
+    _options: *const c_void,
+) -> EosResult {
+    // On a Steam-freebooter launch EOS is expected to operate without the
+    // Epic Games Launcher / Steam integrated-platform bridge. Pretend the
+    // option was accepted; LumaCore uses the same behaviour for online-fix
+    // launches.
+    log_line("EOS_IntegratedPlatformOptionsContainer_Add -> EOS_Success (suppressed)");
+    EOS_SUCCESS
+}
+
+unsafe extern "win64" fn hk_eos_lobby_create_lobby(
+    handle: EosHandle,
+    options: *const c_void,
+    client_data: *mut c_void,
+    callback: EosCallback,
+) {
+    let offset = if std::mem::size_of::<usize>() == 8 {
+        24
+    } else {
+        16
+    };
+    unsafe { strip_presence_flag(options, offset, 2) };
+    let Some(f) = (unsafe {
+        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+            &EOS_LOBBY_CREATE_ORIG,
+        )
+    }) else {
+        log_line("EOS_Lobby_CreateLobby original unavailable");
+        return;
+    };
+    unsafe { f(handle, options, client_data, callback) };
+}
+
+unsafe extern "win64" fn hk_eos_lobby_join_lobby(
+    handle: EosHandle,
+    options: *const c_void,
+    client_data: *mut c_void,
+    callback: EosCallback,
+) {
+    let offset = if std::mem::size_of::<usize>() == 8 {
+        24
+    } else {
+        12
+    };
+    unsafe { strip_presence_flag(options, offset, 2) };
+    let Some(f) = (unsafe {
+        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+            &EOS_LOBBY_JOIN_ORIG,
+        )
+    }) else {
+        log_line("EOS_Lobby_JoinLobby original unavailable");
+        return;
+    };
+    unsafe { f(handle, options, client_data, callback) };
+}
+
+unsafe extern "win64" fn hk_eos_lobby_join_lobby_by_id(
+    handle: EosHandle,
+    options: *const c_void,
+    client_data: *mut c_void,
+    callback: EosCallback,
+) {
+    let offset = if std::mem::size_of::<usize>() == 8 {
+        24
+    } else {
+        12
+    };
+    unsafe { strip_presence_flag(options, offset, 1) };
+    let Some(f) = (unsafe {
+        original::<unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback)>(
+            &EOS_LOBBY_JOIN_BY_ID_ORIG,
+        )
+    }) else {
+        log_line("EOS_Lobby_JoinLobbyById original unavailable");
+        return;
+    };
+    unsafe { f(handle, options, client_data, callback) };
 }
 
 unsafe fn install_export(
@@ -811,16 +957,14 @@ unsafe extern "win64" fn logged_callback(info: *const c_void) {
     }
 
     if state.name == "EOS_Connect_Login"
-        && prefix.result_code == EOS_CONNECT_EXTERNAL_TOKEN_VALIDATION_FAILED
-        && state.connect_credentials_type == EOS_ECT_STEAM_SESSION_TICKET
-        && maybe_start_device_id_connect_retry(&state, info)
+        && connect_login_should_fallback(prefix.result_code, state.connect_credentials_type)
+        && maybe_start_device_id_connect_retry(&state, info, prefix.result_code)
     {
         return;
     }
 
     if state.name == "EOS_Connect_Login"
-        && prefix.result_code == EOS_CONNECT_EXTERNAL_TOKEN_VALIDATION_FAILED
-        && state.connect_credentials_type == EOS_ECT_STEAM_SESSION_TICKET
+        && connect_login_should_fallback(prefix.result_code, state.connect_credentials_type)
         && maybe_start_account_portal_connect_retry(&state, info)
     {
         return;
@@ -852,14 +996,19 @@ fn remember_platform_handle(handle: EosHandle, source: &str) {
     if handle.is_null() {
         return;
     }
-    if PLATFORM.set(handle as usize).is_ok() {
+    let previous = PLATFORM.swap(handle as usize, Ordering::AcqRel);
+    if previous != handle as usize {
         log_line(&format!(
             "remembered EOS platform handle from {source}: {handle:p}"
         ));
     }
 }
 
-fn maybe_start_device_id_connect_retry(state: &CallbackState, info: *const c_void) -> bool {
+fn maybe_start_device_id_connect_retry(
+    state: &CallbackState,
+    info: *const c_void,
+    result_code: EosResult,
+) -> bool {
     if !device_id_fallback_enabled() {
         log_line("Connect Steam ticket failed; Device ID fallback disabled");
         return false;
@@ -880,7 +1029,7 @@ fn maybe_start_device_id_connect_retry(state: &CallbackState, info: *const c_voi
         original_client_data: state.client_data,
         original_callback: state.callback,
         failure_info: ConnectLoginCallbackInfo {
-            result_code: connect_info.result_code,
+            result_code,
             client_data: state.client_data,
             local_user_id: connect_info.local_user_id,
             continuance_token: connect_info.continuance_token,
@@ -907,7 +1056,7 @@ fn maybe_start_device_id_connect_retry(state: &CallbackState, info: *const c_voi
         .lock();
     if pending.is_some()
         || ACTIVE_DEVICE_ID_FALLBACK
-            .get_or_init(|| Mutex::new(None))
+            .get_or_init(|| parking_lot::Mutex::new(None))
             .lock()
             .is_some()
     {
@@ -978,21 +1127,21 @@ fn process_pending_device_id_fallback(tick: u32) {
 fn process_device_id_fallback_timeout(tick: u32) {
     const TIMEOUT_TICKS: u32 = 300;
 
-    let Some(active) = ACTIVE_DEVICE_ID_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .as_ref()
-        .copied()
-    else {
+    let active = {
+        let mut guard = ACTIVE_DEVICE_ID_FALLBACK
+            .get_or_init(|| Mutex::new(None))
+            .lock();
+        let Some(active) = guard.as_ref().copied() else {
+            return;
+        };
+        if tick.wrapping_sub(active.start_tick) < TIMEOUT_TICKS {
+            return;
+        }
+        guard.take()
+    };
+    let Some(active) = active else {
         return;
     };
-    if tick.wrapping_sub(active.start_tick) < TIMEOUT_TICKS {
-        return;
-    }
-    ACTIVE_DEVICE_ID_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .take();
     log_line(&format!(
         "Device ID fallback id={} timed out after {TIMEOUT_TICKS} ticks; delivering original Connect failure",
         active.state.id
@@ -1010,20 +1159,25 @@ unsafe extern "win64" fn device_id_create_callback(info: *const c_void) {
     );
     let prefix = &*(info as *const CallbackInfoPrefix);
     log_line(&format!(
-        "Device ID create callback result={} ({})",
+        "Device ID create callback result={} ({}) id={}",
         prefix.result_code,
-        result_name(prefix.result_code)
+        result_name(prefix.result_code),
+        request.state.id
     ));
+    if !active_device_id_matches(request.state.id) {
+        log_line(&format!(
+            "Ignoring stale Device ID create callback id={} (timed out or superseded)",
+            request.state.id
+        ));
+        return;
+    }
 
     if matches!(prefix.result_code, EOS_SUCCESS | EOS_DUPLICATE_NOT_ALLOWED) {
         retry_connect_with_device_id(request.state);
         return;
     }
 
-    ACTIVE_DEVICE_ID_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .take();
+    let _ = take_active_device_id();
     deliver_connect_failure(request.state);
 }
 
@@ -1032,10 +1186,7 @@ unsafe fn retry_connect_with_device_id(state: ConnectAuthFallbackState) {
         unsafe extern "win64" fn(EosHandle, *const c_void, *mut c_void, EosCallback),
     >(&EOS_CONNECT_LOGIN_ORIG) else {
         log_line("Device ID fallback could not retry: EOS_Connect_Login unavailable");
-        ACTIVE_DEVICE_ID_FALLBACK
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .take();
+        let _ = take_active_device_id();
         deliver_connect_failure(state);
         return;
     };
@@ -1048,7 +1199,7 @@ unsafe fn retry_connect_with_device_id(state: ConnectAuthFallbackState) {
             r#type: EOS_ECT_DEVICEID_ACCESS_TOKEN,
         },
         user_login_info: SyntheticConnectUserLoginInfo {
-            api_version: EOS_CONNECT_USER_LOGIN_INFO_API_LATEST,
+            api_version: EOS_CONNECT_USER_LOGIN_INFO_API_COMPAT,
             display_name: DEVICE_ID_DISPLAY_NAME.as_ptr() as *const c_char,
             nsa_id_token: std::ptr::null(),
         },
@@ -1084,23 +1235,28 @@ unsafe extern "win64" fn device_id_connect_retry_callback(info: *const c_void) {
     );
     let connect_info = &*(info as *const ConnectLoginCallbackInfo);
     log_line(&format!(
-        "Device ID Connect retry callback result={} ({}) local_user_id={:p} continuance_token={:p} original_client_data={:p}",
+        "Device ID Connect retry callback result={} ({}) local_user_id={:p} continuance_token={:p} original_client_data={:p} id={}",
         connect_info.result_code,
         result_name(connect_info.result_code),
         connect_info.local_user_id,
         connect_info.continuance_token,
-        retry.state.original_client_data
+        retry.state.original_client_data,
+        retry.state.id
     ));
+    if !active_device_id_matches(retry.state.id) {
+        log_line(&format!(
+            "Ignoring stale Device ID Connect retry callback id={} (timed out or superseded)",
+            retry.state.id
+        ));
+        return;
+    }
 
     if connect_info.result_code == EOS_INVALID_USER && !connect_info.continuance_token.is_null() {
         create_user_for_device_id(retry.state, connect_info.continuance_token);
         return;
     }
 
-    ACTIVE_DEVICE_ID_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .take();
+    let _ = take_active_device_id();
     if let Some(callback) = retry.state.original_callback {
         (*(info as *mut CallbackInfoPrefix)).client_data = retry.state.original_client_data;
         callback(info);
@@ -1117,10 +1273,7 @@ unsafe fn create_user_for_device_id(
         log_line(
             "Device ID fallback has continuance token, but EOS_Connect_CreateUser is unavailable",
         );
-        ACTIVE_DEVICE_ID_FALLBACK
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .take();
+        let _ = take_active_device_id();
         deliver_connect_failure(state);
         return;
     };
@@ -1153,17 +1306,22 @@ unsafe extern "win64" fn device_id_create_user_callback(info: *const c_void) {
         (*(info as *const CallbackInfoPrefix)).client_data as *mut DeviceIdCreateUserRequest,
     );
     let create_info = &*(info as *const ConnectLoginCallbackInfo);
-    ACTIVE_DEVICE_ID_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .take();
     log_line(&format!(
-        "Device ID CreateUser callback result={} ({}) local_user_id={:p} original_client_data={:p}",
+        "Device ID CreateUser callback result={} ({}) local_user_id={:p} original_client_data={:p} id={}",
         create_info.result_code,
         result_name(create_info.result_code),
         create_info.local_user_id,
-        request.state.original_client_data
+        request.state.original_client_data,
+        request.state.id
     ));
+    if !active_device_id_matches(request.state.id) {
+        log_line(&format!(
+            "Ignoring stale Device ID CreateUser callback id={} (timed out or superseded)",
+            request.state.id
+        ));
+        return;
+    }
+    let _ = take_active_device_id();
 
     if let Some(callback) = request.state.original_callback {
         let mut callback_info = ConnectLoginCallbackInfo {
@@ -1181,6 +1339,9 @@ fn maybe_start_account_portal_connect_retry(state: &CallbackState, info: *const 
         log_line(
             "Connect Steam ticket failed; Account Portal fallback disabled for Steam-ticket Connect path",
         );
+        return false;
+    }
+    if !is_steam_credential_type(state.connect_credentials_type) {
         return false;
     }
     if !force_account_portal_enabled() {
@@ -1207,6 +1368,7 @@ fn maybe_start_account_portal_connect_retry(state: &CallbackState, info: *const 
     };
 
     let Some(request) = build_account_portal_fallback_request(fallback_state) else {
+        AUTH_FALLBACK_STARTED.store(false, Ordering::Release);
         return false;
     };
     let mut pending = PENDING_AUTH_FALLBACK
@@ -1246,7 +1408,7 @@ fn build_account_portal_fallback_request(
         state,
         auth_handle,
         credentials: SyntheticAuthCredentials {
-            api_version: EOS_AUTH_CREDENTIALS_API_LATEST,
+            api_version: EOS_AUTH_CREDENTIALS_API_COMPAT,
             id: std::ptr::null(),
             token: std::ptr::null(),
             credential_type: EOS_LCT_ACCOUNT_PORTAL,
@@ -1254,7 +1416,7 @@ fn build_account_portal_fallback_request(
             external_type: 0,
         },
         options: SyntheticAuthLoginOptions {
-            api_version: EOS_AUTH_LOGIN_API_LATEST,
+            api_version: EOS_AUTH_LOGIN_API_COMPAT,
             credentials: std::ptr::null(),
             scope_flags: EOS_AS_BASIC_PROFILE,
             login_flags: 0,
@@ -1265,7 +1427,7 @@ fn build_account_portal_fallback_request(
 }
 
 fn platform_auth_handle() -> Option<EosHandle> {
-    let platform = PLATFORM.get().copied().unwrap_or(0) as EosHandle;
+    let platform = PLATFORM.load(Ordering::Acquire) as EosHandle;
     if platform.is_null() {
         log_line("EOS_Platform_GetAuthInterface skipped: no remembered platform handle");
         return None;
@@ -1328,21 +1490,19 @@ fn process_pending_account_portal_fallback(tick: u32) {
 fn process_account_portal_fallback_timeout(tick: u32) {
     const TIMEOUT_TICKS: u32 = 900;
 
-    let Some(active) = ACTIVE_AUTH_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .as_ref()
-        .copied()
-    else {
+    let active = {
+        let mut guard = ACTIVE_AUTH_FALLBACK.get_or_init(|| Mutex::new(None)).lock();
+        let Some(active) = guard.as_ref().copied() else {
+            return;
+        };
+        if tick.wrapping_sub(active.start_tick) < TIMEOUT_TICKS {
+            return;
+        }
+        guard.take()
+    };
+    let Some(active) = active else {
         return;
     };
-    if tick.wrapping_sub(active.start_tick) < TIMEOUT_TICKS {
-        return;
-    }
-    ACTIVE_AUTH_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .take();
     log_line(&format!(
         "Account Portal fallback id={} timed out after {TIMEOUT_TICKS} ticks; delivering original Connect failure",
         active.state.id
@@ -1358,20 +1518,24 @@ unsafe extern "win64" fn account_portal_fallback_callback(info: *const c_void) {
     let request = Box::from_raw(
         (*(info as *const CallbackInfoPrefix)).client_data as *mut AuthFallbackRequest,
     );
-    ACTIVE_AUTH_FALLBACK
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .take();
-
     let auth_info = &*(info as *const AuthLoginCallbackInfo);
     log_line(&format!(
-        "Account Portal fallback callback result={} ({}) local_user_id={:p}",
+        "Account Portal fallback callback result={} ({}) local_user_id={:p} id={}",
         auth_info.result_code,
         result_name(auth_info.result_code),
-        auth_info.local_user_id
+        auth_info.local_user_id,
+        request.state.id
     ));
+    if !active_auth_matches(request.state.id) {
+        log_line(&format!(
+            "Ignoring stale Account Portal callback id={} (timed out or superseded)",
+            request.state.id
+        ));
+        return;
+    }
 
     if auth_info.result_code != EOS_SUCCESS || auth_info.local_user_id.is_null() {
+        let _ = take_active_auth();
         deliver_connect_failure(request.state);
         return;
     }
@@ -1384,6 +1548,7 @@ unsafe extern "win64" fn account_portal_fallback_callback(info: *const c_void) {
         ) -> EosResult,
     >(&EOS_AUTH_COPY_ID_TOKEN) else {
         log_line("Account Portal fallback succeeded, but EOS_Auth_CopyIdToken is unavailable");
+        let _ = take_active_auth();
         deliver_connect_failure(request.state);
         return;
     };
@@ -1400,6 +1565,7 @@ unsafe extern "win64" fn account_portal_fallback_callback(info: *const c_void) {
         result_name(copy_result)
     ));
     if copy_result != EOS_SUCCESS || id_token.is_null() {
+        let _ = take_active_auth();
         deliver_connect_failure(request.state);
         return;
     }
@@ -1416,6 +1582,7 @@ unsafe fn retry_connect_with_epic_id_token(
     >(&EOS_CONNECT_LOGIN_ORIG) else {
         log_line("Account Portal fallback has ID token, but EOS_Connect_Login is unavailable");
         release_id_token(id_token);
+        let _ = take_active_auth();
         deliver_connect_failure(state);
         return;
     };
@@ -1424,6 +1591,7 @@ unsafe fn retry_connect_with_epic_id_token(
     if jwt.is_null() {
         log_line("Account Portal fallback copied null JsonWebToken");
         release_id_token(id_token);
+        let _ = take_active_auth();
         deliver_connect_failure(state);
         return;
     }
@@ -1463,11 +1631,21 @@ unsafe extern "win64" fn connect_retry_callback(info: *const c_void) {
     );
     let prefix = &*(info as *const CallbackInfoPrefix);
     log_line(&format!(
-        "Account Portal Connect retry callback result={} ({}) original_client_data={:p}",
+        "Account Portal Connect retry callback result={} ({}) original_client_data={:p} id={}",
         prefix.result_code,
         result_name(prefix.result_code),
-        retry.state.original_client_data
+        retry.state.original_client_data,
+        retry.state.id
     ));
+    if !active_auth_matches(retry.state.id) {
+        log_line(&format!(
+            "Ignoring stale Account Portal Connect retry callback id={} (timed out or superseded)",
+            retry.state.id
+        ));
+        release_id_token(retry.id_token);
+        return;
+    }
+    let _ = take_active_auth();
 
     if let Some(callback) = retry.state.original_callback {
         (*(info as *mut CallbackInfoPrefix)).client_data = retry.state.original_client_data;
@@ -1477,13 +1655,43 @@ unsafe extern "win64" fn connect_retry_callback(info: *const c_void) {
 }
 
 fn deliver_connect_failure(state: ConnectAuthFallbackState) {
-    log_line("Delivering original EOS_Connect_Login failure after Account Portal fallback");
+    log_line("Delivering original EOS_Connect_Login failure after fallback");
     if let Some(callback) = state.original_callback {
         let mut info = state.failure_info;
         unsafe {
             callback(&mut info as *mut _ as *const c_void);
         }
     }
+}
+
+fn active_device_id_matches(id: u32) -> bool {
+    ACTIVE_DEVICE_ID_FALLBACK
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .as_ref()
+        .is_some_and(|active| active.state.id == id)
+}
+
+fn take_active_device_id() -> Option<ActiveDeviceIdFallback> {
+    ACTIVE_DEVICE_ID_FALLBACK
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .take()
+}
+
+fn active_auth_matches(id: u32) -> bool {
+    ACTIVE_AUTH_FALLBACK
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .as_ref()
+        .is_some_and(|active| active.state.id == id)
+}
+
+fn take_active_auth() -> Option<ActiveAuthFallback> {
+    ACTIVE_AUTH_FALLBACK
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .take()
 }
 
 fn synthetic_product_user_id() -> EosHandle {
@@ -1548,15 +1756,16 @@ fn log_auth_login_options(options: *const c_void) {
         return;
     };
     let credential_type = unsafe { read_i32(credentials, credentials_layout.credential_type) };
-    let external_type = unsafe { read_i32(credentials, credentials_layout.external_type) };
+    let external_type = credentials_layout
+        .external_type
+        .map(|offset| unsafe { read_i32(credentials, offset) })
+        .unwrap_or(-1);
     let id = unsafe { read_ptr(credentials, credentials_layout.id) };
     let token = unsafe { read_ptr(credentials, credentials_layout.token) };
-    let system_auth_options = unsafe {
-        read_ptr(
-            credentials,
-            credentials_layout.system_auth_credentials_options,
-        )
-    };
+    let system_auth_options = credentials_layout
+        .system_auth_credentials_options
+        .map(|offset| unsafe { read_ptr(credentials, offset) })
+        .unwrap_or(null_mut());
     log_line(&format!(
         "EOS_Auth_Login options api_version={} scope_flags={} login_flags=0x{:x} credentials_api_version={} credentials_type={} external_type={} id_set={} token_set={} system_auth_options={:p}",
         api_version,
@@ -1610,6 +1819,16 @@ fn force_account_portal_options(options: *const c_void) -> *mut c_void {
         ));
         return null_mut();
     }
+    if let Some(offset) = credentials_layout.external_type {
+        let external_type = unsafe { read_i32(credentials, offset) };
+        if !is_steam_credential_type(external_type) {
+            log_line(&format!(
+                "SF_EOS_FORCE_ACCOUNT_PORTAL ignored non-Steam external_type={}",
+                external_type
+            ));
+            return null_mut();
+        }
+    }
     let login_flags = login_layout
         .login_flags
         .map(|offset| unsafe { read_u64(options, offset) })
@@ -1638,17 +1857,17 @@ fn force_account_portal_options(options: *const c_void) -> *mut c_void {
         }
         write_ptr(credentials_ptr, credentials_layout.id, null_mut());
         write_ptr(credentials_ptr, credentials_layout.token, null_mut());
-        write_ptr(
-            credentials_ptr,
-            credentials_layout.system_auth_credentials_options,
-            null_mut(),
-        );
+        if let Some(offset) = credentials_layout.system_auth_credentials_options {
+            write_ptr(credentials_ptr, offset, null_mut());
+        }
         write_i32(
             credentials_ptr,
             credentials_layout.credential_type,
             EOS_LCT_ACCOUNT_PORTAL,
         );
-        write_i32(credentials_ptr, credentials_layout.external_type, 0);
+        if let Some(offset) = credentials_layout.external_type {
+            write_i32(credentials_ptr, offset, 0);
+        }
     }
     let leaked = Box::into_raw(options_bytes.into_boxed_slice()) as *mut c_void;
     log_line(&format!(
@@ -1671,7 +1890,7 @@ fn log_desktop_crossplay_status(platform: EosHandle) {
         return;
     };
     let options = DesktopCrossplayStatusOptions { api_version: 1 };
-    let mut info = [0u8; 64];
+    let mut info = [0u8; 8];
     let result = unsafe {
         f(
             platform,
@@ -1683,7 +1902,7 @@ fn log_desktop_crossplay_status(platform: EosHandle) {
         "startup DesktopCrossplayStatus result={} ({}) raw={:02x?}",
         result,
         result_name(result),
-        &info[..24]
+        &info[..8]
     ));
 }
 
@@ -1692,7 +1911,7 @@ fn log_crossplay_info(info: *mut c_void) {
         return;
     }
 
-    let raw = unsafe { std::slice::from_raw_parts(info as *const u8, 24) };
+    let raw = unsafe { std::slice::from_raw_parts(info as *const u8, 8) };
     log_line(&format!("DesktopCrossplayStatus raw={raw:02x?}"));
 }
 
@@ -1744,35 +1963,32 @@ fn log_connect_login_options(options: *const c_void) {
         ));
         return;
     }
-    let credentials_api_version = unsafe { read_i32(credentials, 0) };
-    let token = if credentials_api_version == EOS_CONNECT_CREDENTIALS_API_LATEST {
-        unsafe {
-            read_ptr(
-                credentials,
-                if std::mem::size_of::<usize>() == 4 {
-                    4
-                } else {
-                    8
-                },
-            )
-        }
-    } else {
-        null_mut()
-    };
-    let credential_type = if std::mem::size_of::<usize>() == 4 {
-        unsafe { read_i32(credentials, 8) }
-    } else {
-        unsafe { read_i32(credentials, 16) }
-    };
+    let (token, credential_type) = unsafe { connect_credentials_fields(credentials) };
     log_line(&format!(
         "EOS_Connect_Login options api_version={} credentials_api_version={} credentials_type={} token_set={} user_login_info={:p}",
         api_version,
-        credentials_api_version,
+        unsafe { read_i32(credentials, 0) },
         credential_type,
         !token.is_null(),
         user_login_info,
     ));
     log_connect_user_login_info(user_login_info);
+}
+
+unsafe fn connect_credentials_fields(credentials: *const c_void) -> (*const c_char, i32) {
+    if credentials.is_null() {
+        return (std::ptr::null(), 0);
+    }
+    let credentials_api_version = unsafe { read_i32(credentials, 0) };
+    if credentials_api_version != EOS_CONNECT_CREDENTIALS_API_LATEST {
+        return (std::ptr::null(), 0);
+    }
+    let pointer_width = std::mem::size_of::<usize>();
+    let token_offset = if pointer_width == 4 { 4 } else { 8 };
+    let type_offset = if pointer_width == 4 { 8 } else { 16 };
+    let token = unsafe { read_ptr(credentials, token_offset) as *const c_char };
+    let credential_type = unsafe { read_i32(credentials, type_offset) };
+    (token, credential_type)
 }
 
 fn connect_login_credentials_type(options: *const c_void) -> i32 {
@@ -1789,28 +2005,28 @@ fn connect_login_credentials_type(options: *const c_void) -> i32 {
     if credentials.is_null() {
         return 0;
     }
-    let credentials_api_version = unsafe { read_i32(credentials, 0) };
-    if credentials_api_version != EOS_CONNECT_CREDENTIALS_API_LATEST {
-        return 0;
-    }
-    if std::mem::size_of::<usize>() == 4 {
-        unsafe { read_i32(credentials, 8) }
-    } else {
-        unsafe { read_i32(credentials, 16) }
-    }
+    unsafe { connect_credentials_fields(credentials).1 }
 }
 
 fn log_connect_user_login_info(user_login_info: *const c_void) {
     if user_login_info.is_null() {
         return;
     }
-
-    let info = unsafe { &*(user_login_info as *const SyntheticConnectUserLoginInfo) };
+    let api_version = unsafe { read_i32(user_login_info, 0) };
+    let pointer_width = std::mem::size_of::<usize>();
+    let display_offset = if pointer_width == 4 { 4 } else { 8 };
+    let display_name = unsafe { read_ptr(user_login_info, display_offset) };
+    let nsa_id_token = if api_version >= 2 {
+        let nsa_offset = if pointer_width == 4 { 8 } else { 16 };
+        unsafe { read_ptr(user_login_info, nsa_offset) }
+    } else {
+        null_mut()
+    };
     log_line(&format!(
         "EOS_Connect_UserLoginInfo api_version={} display_name_set={} nsa_id_token_set={}",
-        info.api_version,
-        !info.display_name.is_null(),
-        !info.nsa_id_token.is_null()
+        api_version,
+        !display_name.is_null(),
+        !nsa_id_token.is_null()
     ));
 }
 
@@ -1841,13 +2057,15 @@ fn fallback_result_name(result: EosResult) -> &'static str {
         10 => "EOS_InvalidParameters",
         14 => "EOS_NotConfigured",
         17 => "EOS_Canceled",
+        24 => "EOS_DuplicateNotAllowed",
         1005 => "EOS_Auth_AuthenticationFailure",
-        1033 => "EOS_Auth_UserInterfaceRequired",
+        1090 => "EOS_Auth_UserInterfaceRequired",
         7000 => "EOS_Connect_ExternalTokenValidationFailed",
         _ => "EOS_Unknown",
     }
 }
 
+#[cfg(target_os = "linux")]
 fn find_eos_module() -> Option<ModuleMapping> {
     let maps = read_to_string("/proc/self/maps").ok()?;
     let mut found: Option<ModuleMapping> = None;
@@ -1877,12 +2095,58 @@ fn find_eos_module() -> Option<ModuleMapping> {
     found
 }
 
+#[cfg(windows)]
+fn find_eos_module() -> Option<ModuleMapping> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+
+    let name: Vec<u16> = "EOSSDK-Win64-Shipping.dll"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        let mut path_buf = vec![0u16; 32768];
+        let len = GetModuleFileNameW(module, path_buf.as_mut_ptr(), path_buf.len() as u32) as usize;
+        if len == 0 || len >= path_buf.len() {
+            return None;
+        }
+        path_buf.truncate(len);
+        let path = std::ffi::OsString::from_wide(&path_buf)
+            .to_string_lossy()
+            .into_owned();
+        let base = module as usize;
+        let size_of_image = read_u32_addr(base.wrapping_add(0x3c)) as usize;
+        let pe = base.wrapping_add(size_of_image);
+        let image_size = if read_u16_addr(pe) == 0x4550 {
+            let optional = pe.wrapping_add(24);
+            if read_u16_addr(optional) == 0x20b {
+                read_u32_addr(optional.wrapping_add(56)) as usize
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        Some(ModuleMapping {
+            base,
+            end: base.saturating_add(image_size.max(0x1000)),
+            path,
+        })
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct MapEntry {
     start: usize,
     end: usize,
     path: String,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn parse_map_line(line: &str) -> Option<MapEntry> {
     let mut parts = line.split_whitespace();
     let range = parts.next()?;
@@ -2008,38 +2272,60 @@ fn auth_credentials_layout(
     api_version: i32,
     pointer_width: usize,
 ) -> Option<AuthCredentialsLayout> {
+    // Version history (64-bit):
+    //   API 1: ApiVersion, Id, Token, Type                    -> size 32
+    //   API 2: + SystemAuthCredentialsOptions                 -> size 40
+    //   API 3: + ExternalType                                 -> size 48
+    //   API 4: same fields as API 3 (EOS SDK 1.17+)
+    // API 3/4 layout is verified against the EOS SDK 1.19 headers.
     let layout = match (api_version, pointer_width) {
-        (4, 4) => AuthCredentialsLayout {
+        (1, 4) => AuthCredentialsLayout {
             id: 4,
             token: 8,
             credential_type: 12,
-            system_auth_credentials_options: 16,
-            external_type: 20,
-            size: 24,
+            system_auth_credentials_options: None,
+            external_type: None,
+            size: 16,
         },
-        (1..=3, 4) => AuthCredentialsLayout {
+        (2, 4) => AuthCredentialsLayout {
             id: 4,
             token: 8,
             credential_type: 12,
-            external_type: 16,
-            system_auth_credentials_options: 20,
+            system_auth_credentials_options: Some(16),
+            external_type: None,
+            size: 20,
+        },
+        (3 | 4, 4) => AuthCredentialsLayout {
+            id: 4,
+            token: 8,
+            credential_type: 12,
+            system_auth_credentials_options: Some(16),
+            external_type: Some(20),
             size: 24,
         },
-        (4, _) => AuthCredentialsLayout {
+        (1, _) => AuthCredentialsLayout {
             id: 8,
             token: 16,
             credential_type: 24,
-            system_auth_credentials_options: 32,
-            external_type: 40,
-            size: 48,
+            system_auth_credentials_options: None,
+            external_type: None,
+            size: 32,
         },
-        (1..=3, _) => AuthCredentialsLayout {
+        (2, _) => AuthCredentialsLayout {
             id: 8,
             token: 16,
             credential_type: 24,
-            external_type: 28,
-            system_auth_credentials_options: 32,
+            system_auth_credentials_options: Some(32),
+            external_type: None,
             size: 40,
+        },
+        (3 | 4, _) => AuthCredentialsLayout {
+            id: 8,
+            token: 16,
+            credential_type: 24,
+            system_auth_credentials_options: Some(32),
+            external_type: Some(40),
+            size: 48,
         },
         _ => return None,
     };
@@ -2102,8 +2388,9 @@ unsafe fn read_u32_addr(addr: usize) -> u32 {
     std::ptr::read_unaligned(addr as *const u32)
 }
 
-fn log_line(msg: &str) {
+pub fn log_line(msg: &str) {
     let line = format!("[sf-eos-native] {msg}\n");
+    #[cfg(target_os = "linux")]
     if let Ok(c) = CString::new(line.as_str()) {
         unsafe {
             libc::syscall(
@@ -2114,10 +2401,19 @@ fn log_line(msg: &str) {
             );
         }
     }
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn OutputDebugStringA(text: *const c_char);
+        }
+        if let Ok(c) = CString::new(line.as_str()) {
+            unsafe { OutputDebugStringA(c.as_ptr()) };
+        }
+    }
 
     let path = std::env::var_os("SF_EOS_PROXY_LOG")
-        .map(Into::into)
-        .unwrap_or_else(|| std::path::PathBuf::from("/tmp/sf-eos-native.log"));
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(default_log_path);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -2126,9 +2422,72 @@ fn log_line(msg: &str) {
     }
 }
 
+fn default_log_path() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+            return std::path::PathBuf::from(dir)
+                .join("steam-freebooter")
+                .join("logs")
+                .join("eos-native.log");
+        }
+    }
+    std::path::PathBuf::from("/tmp/sf-eos-native.log")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    static TEST_LOCK: StdMutex<()> = StdMutex::new(());
+
+    fn reset_global_state() {
+        STARTED.store(false, Ordering::Release);
+        INSTALLED.store(false, Ordering::Release);
+        AUTH_FALLBACK_STARTED.store(false, Ordering::Release);
+        SYNTHETIC_CONNECT_LOGGED_IN.store(false, Ordering::Release);
+        AUTH_FALLBACK_ID.store(0, Ordering::Release);
+        TICK_COUNT.store(0, Ordering::Release);
+        PRODUCT_USER_ID_TO_STRING_LOG_COUNT.store(0, Ordering::Release);
+        PLATFORM.store(0, Ordering::Release);
+        EOS_GET_VERSION_ORIG.store(0, Ordering::Release);
+        EOS_INITIALIZE_ORIG.store(0, Ordering::Release);
+        EOS_PLATFORM_CREATE_ORIG.store(0, Ordering::Release);
+        EOS_SHUTDOWN_ORIG.store(0, Ordering::Release);
+        EOS_PLATFORM_GET_AUTH_INTERFACE.store(0, Ordering::Release);
+        EOS_PLATFORM_TICK_ORIG.store(0, Ordering::Release);
+        EOS_PLATFORM_GET_DESKTOP_CROSSPLAY_STATUS_ORIG.store(0, Ordering::Release);
+        EOS_AUTH_LOGIN_ORIG.store(0, Ordering::Release);
+        EOS_AUTH_COPY_ID_TOKEN.store(0, Ordering::Release);
+        EOS_AUTH_ID_TOKEN_RELEASE.store(0, Ordering::Release);
+        EOS_CONNECT_LOGIN_ORIG.store(0, Ordering::Release);
+        EOS_CONNECT_CREATE_USER_ORIG.store(0, Ordering::Release);
+        EOS_CONNECT_CREATE_DEVICE_ID.store(0, Ordering::Release);
+        EOS_CONNECT_GET_LOGGED_IN_USER_BY_INDEX_ORIG.store(0, Ordering::Release);
+        EOS_CONNECT_GET_LOGGED_IN_USERS_COUNT_ORIG.store(0, Ordering::Release);
+        EOS_CONNECT_GET_LOGIN_STATUS_ORIG.store(0, Ordering::Release);
+        EOS_PRODUCT_USER_ID_FROM_STRING_ORIG.store(0, Ordering::Release);
+        EOS_PRODUCT_USER_ID_IS_VALID_ORIG.store(0, Ordering::Release);
+        EOS_PRODUCT_USER_ID_TO_STRING_ORIG.store(0, Ordering::Release);
+        EOS_ERESULT_TO_STRING.store(0, Ordering::Release);
+        EOS_INTEGRATED_PLATFORM_ADD_ORIG.store(0, Ordering::Release);
+        EOS_LOBBY_CREATE_ORIG.store(0, Ordering::Release);
+        EOS_LOBBY_JOIN_ORIG.store(0, Ordering::Release);
+        EOS_LOBBY_JOIN_BY_ID_ORIG.store(0, Ordering::Release);
+        *PENDING_DEVICE_ID_FALLBACK
+            .get_or_init(|| parking_lot::Mutex::new(None))
+            .lock() = None;
+        *ACTIVE_DEVICE_ID_FALLBACK
+            .get_or_init(|| parking_lot::Mutex::new(None))
+            .lock() = None;
+        *PENDING_AUTH_FALLBACK
+            .get_or_init(|| parking_lot::Mutex::new(None))
+            .lock() = None;
+        *ACTIVE_AUTH_FALLBACK
+            .get_or_init(|| parking_lot::Mutex::new(None))
+            .lock() = None;
+    }
 
     #[test]
     fn parse_map_line_keeps_paths_with_spaces() {
@@ -2141,7 +2500,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_versions_fail_open_and_match_known_sizes() {
+    fn auth_login_layout_versions_are_pointer_width_correct() {
         assert!(auth_login_layout(0, 8).is_none());
         assert!(auth_login_layout(4, 8).is_none());
         let v2 = auth_login_layout(2, 8).unwrap();
@@ -2150,13 +2509,71 @@ mod tests {
         assert_eq!(v2.login_flags, None);
         assert_eq!(v2.size, 24);
         let v3 = auth_login_layout(3, 8).unwrap();
+        assert_eq!(v3.credentials, 8);
+        assert_eq!(v3.scope_flags, 16);
         assert_eq!(v3.login_flags, Some(24));
         assert_eq!(v3.size, 32);
         let v1_32 = auth_login_layout(1, 4).unwrap();
         assert_eq!(v1_32.size, 12);
+        assert_eq!(v1_32.login_flags, None);
         let v3_32 = auth_login_layout(3, 4).unwrap();
+        assert_eq!(v3_32.credentials, 4);
+        assert_eq!(v3_32.scope_flags, 8);
         assert_eq!(v3_32.login_flags, Some(16));
         assert_eq!(v3_32.size, 24);
+    }
+
+    #[test]
+    fn auth_credentials_layout_matches_api_versions_and_platform_headers() {
+        assert!(auth_credentials_layout(0, 8).is_none());
+        assert!(auth_credentials_layout(5, 8).is_none());
+
+        // API 3/4 layout verified against EOS SDK 1.19 headers (and API 3
+        // against EOS SDK 1.10 headers): size 48, Id 8, Token 16, Type 24,
+        // SystemAuthCredentialsOptions 32, ExternalType 40.
+        for version in [3, 4] {
+            let layout = auth_credentials_layout(version, 8).unwrap();
+            assert_eq!(layout.id, 8);
+            assert_eq!(layout.token, 16);
+            assert_eq!(layout.credential_type, 24);
+            assert_eq!(layout.system_auth_credentials_options, Some(32));
+            assert_eq!(layout.external_type, Some(40));
+            assert_eq!(layout.size, 48);
+            let layout32 = auth_credentials_layout(version, 4).unwrap();
+            assert_eq!(layout32.id, 4);
+            assert_eq!(layout32.token, 8);
+            assert_eq!(layout32.credential_type, 12);
+            assert_eq!(layout32.system_auth_credentials_options, Some(16));
+            assert_eq!(layout32.external_type, Some(20));
+            assert_eq!(layout32.size, 24);
+        }
+
+        // Legacy versions: fields were appended in order.
+        let v1 = auth_credentials_layout(1, 8).unwrap();
+        assert_eq!(
+            (v1.id, v1.token, v1.credential_type, v1.size),
+            (8, 16, 24, 32)
+        );
+        assert_eq!(v1.system_auth_credentials_options, None);
+        assert_eq!(v1.external_type, None);
+        let v2 = auth_credentials_layout(2, 8).unwrap();
+        assert_eq!(
+            (v2.id, v2.token, v2.credential_type, v2.size),
+            (8, 16, 24, 40)
+        );
+        assert_eq!(v2.system_auth_credentials_options, Some(32));
+        assert_eq!(v2.external_type, None);
+        let v1_32 = auth_credentials_layout(1, 4).unwrap();
+        assert_eq!(
+            (v1_32.id, v1_32.token, v1_32.credential_type, v1_32.size),
+            (4, 8, 12, 16)
+        );
+        let v2_32 = auth_credentials_layout(2, 4).unwrap();
+        assert_eq!(
+            (v2_32.id, v2_32.token, v2_32.credential_type, v2_32.size),
+            (4, 8, 12, 20)
+        );
+        assert_eq!(v2_32.system_auth_credentials_options, Some(16));
     }
 
     #[test]
@@ -2201,26 +2618,651 @@ mod tests {
         );
         assert_eq!(std::mem::size_of::<SyntheticConnectLoginOptions>(), 24);
         assert_eq!(std::mem::size_of::<ConnectLoginCallbackInfo>(), 32);
+        assert_eq!(std::mem::size_of::<AuthLoginCallbackInfo>(), 56);
+        assert_eq!(std::mem::size_of::<AuthIdToken>(), 24);
+        assert_eq!(std::mem::offset_of!(AuthIdToken, json_web_token), 16);
     }
 
     #[test]
-    fn auth_credentials_offsets_keep_legacy_external_type_order() {
-        let layout = auth_credentials_layout(3, 8).unwrap();
-        assert_eq!(layout.external_type, 28);
-        assert_eq!(layout.system_auth_credentials_options, 32);
-        assert_eq!(layout.size, 40);
+    fn force_account_portal_rewrites_api3_and_api4_steam_credentials() {
+        for api_version in [3, 4] {
+            let mut creds = SyntheticAuthCredentials {
+                api_version,
+                id: b"id\0".as_ptr() as *const c_char,
+                token: b"token\0".as_ptr() as *const c_char,
+                credential_type: EOS_LCT_EXTERNAL_AUTH,
+                system_auth_credentials_options: 0x1234 as *mut c_void,
+                external_type: EOS_ECT_STEAM_SESSION_TICKET,
+            };
+            let mut options = SyntheticAuthLoginOptions {
+                api_version: 3,
+                credentials: &creds,
+                scope_flags: 0x3f,
+                login_flags: 0x101,
+            };
+            let leaked = force_account_portal_options(
+                &mut options as *mut SyntheticAuthLoginOptions as *const c_void,
+            );
+            assert!(!leaked.is_null());
+            let out_options = unsafe { &*(leaked as *const SyntheticAuthLoginOptions) };
+            assert_eq!(out_options.api_version, 3);
+            assert_eq!(out_options.scope_flags, EOS_AS_BASIC_PROFILE);
+            assert_eq!(out_options.login_flags, 0);
+            let out_creds =
+                unsafe { &*(out_options.credentials as *const SyntheticAuthCredentials) };
+            assert_eq!(out_creds.api_version, api_version);
+            assert_eq!(out_creds.credential_type, EOS_LCT_ACCOUNT_PORTAL);
+            assert!(out_creds.id.is_null());
+            assert!(out_creds.token.is_null());
+            assert!(out_creds.system_auth_credentials_options.is_null());
+            assert_eq!(out_creds.external_type, 0);
+
+            // Keep creds mutable so the test also guards against accidental
+            // mutation of the caller-owned struct. The hook intentionally
+            // leaks its copied option buffers (Steam calls it once); the test
+            // process does the same.
+            creds.credential_type = EOS_LCT_EXTERNAL_AUTH;
+            let _ = creds;
+        }
     }
 
     #[test]
-    fn auth_credentials_offsets_match_current_api4_64_bit_eos_bindings() {
-        let layout = auth_credentials_layout(4, 8).unwrap();
+    fn force_account_portal_does_not_rewrite_non_steam_external_auth() {
+        let creds = SyntheticAuthCredentials {
+            api_version: 4,
+            id: std::ptr::null(),
+            token: b"xbox-token\0".as_ptr() as *const c_char,
+            credential_type: EOS_LCT_EXTERNAL_AUTH,
+            system_auth_credentials_options: null_mut(),
+            external_type: 8, // EOS_ECT_XBL? non-Steam provider
+        };
+        let options = SyntheticAuthLoginOptions {
+            api_version: 3,
+            credentials: &creds,
+            scope_flags: 0x1,
+            login_flags: 0,
+        };
+        let result = force_account_portal_options(&options as *const _ as *const c_void);
+        assert!(result.is_null());
+    }
 
-        assert_eq!(layout.id, 8);
-        assert_eq!(layout.token, 16);
-        assert_eq!(layout.credential_type, 24);
-        assert_eq!(layout.system_auth_credentials_options, 32);
-        assert_eq!(layout.external_type, 40);
-        assert_eq!(layout.size, 48);
-        assert!(auth_credentials_layout(99, 8).is_none());
+    #[test]
+    fn force_account_portal_legacy_api2_uses_shorter_layout() {
+        let mut storage = [0u8; 96];
+        // API 2 LoginOptions: ApiVersion=2, creds ptr @8, scope @16, size 24.
+        // API 2 Credentials: ApiVersion=2, Id@8, Token@16, Type@24, SysOpts@32, size 40.
+        let creds_off = 32usize;
+        unsafe {
+            let creds_ptr = storage.as_mut_ptr().add(creds_off);
+            write_i32(storage.as_mut_ptr() as *mut c_void, 0, 2);
+            write_ptr(
+                storage.as_mut_ptr() as *mut c_void,
+                8,
+                creds_ptr as *mut c_void,
+            );
+            write_i32(storage.as_mut_ptr() as *mut c_void, 16, 0x3f);
+            write_i32(creds_ptr as *mut c_void, 0, 2);
+            write_ptr(creds_ptr as *mut c_void, 8, b"id\0".as_ptr() as *mut c_void);
+            write_ptr(
+                creds_ptr as *mut c_void,
+                16,
+                b"tok\0".as_ptr() as *mut c_void,
+            );
+            write_i32(creds_ptr as *mut c_void, 24, EOS_LCT_EXTERNAL_AUTH);
+            write_ptr(creds_ptr as *mut c_void, 32, 0x5678 as *mut c_void);
+            // Canary right after API 2 credentials must remain untouched.
+            write_i32(creds_ptr as *mut c_void, 40, 0x7eadbeef);
+        }
+        let leaked = force_account_portal_options(storage.as_ptr() as *const c_void);
+        assert!(!leaked.is_null());
+        assert_eq!(unsafe { read_i32(leaked, 0) }, 2);
+        assert_eq!(unsafe { read_i32(leaked, 16) }, EOS_AS_BASIC_PROFILE);
+        let out_creds = unsafe { read_ptr(leaked, 8) };
+        assert_eq!(unsafe { read_i32(out_creds, 0) }, 2);
+        assert_eq!(unsafe { read_i32(out_creds, 24) }, EOS_LCT_ACCOUNT_PORTAL);
+        assert!(unsafe { read_ptr(out_creds, 8) }.is_null());
+        assert!(unsafe { read_ptr(out_creds, 16) }.is_null());
+        assert!(unsafe { read_ptr(out_creds, 32) }.is_null());
+        // Caller-owned buffer, including a sentinel after the 40-byte API 2
+        // struct, must not be mutated.
+        assert_eq!(
+            unsafe { read_i32(storage.as_ptr() as *const c_void, 32 + 40) },
+            0x7eadbeef
+        );
+    }
+
+    #[test]
+    fn connect_fallback_covers_both_steam_ticket_types_and_failure_codes() {
+        assert!(is_steam_credential_type(EOS_ECT_STEAM_APP_TICKET));
+        assert!(is_steam_credential_type(EOS_ECT_STEAM_SESSION_TICKET));
+        assert!(!is_steam_credential_type(EOS_ECT_DEVICEID_ACCESS_TOKEN));
+        assert!(connect_login_should_fallback(
+            7000,
+            EOS_ECT_STEAM_SESSION_TICKET
+        ));
+        assert!(connect_login_should_fallback(4, EOS_ECT_STEAM_APP_TICKET));
+        assert!(connect_login_should_fallback(
+            1,
+            EOS_ECT_STEAM_SESSION_TICKET
+        ));
+        assert!(!connect_login_should_fallback(
+            EOS_SUCCESS,
+            EOS_ECT_STEAM_SESSION_TICKET
+        ));
+        assert!(!connect_login_should_fallback(
+            EOS_CANCELED,
+            EOS_ECT_STEAM_SESSION_TICKET
+        ));
+        assert!(!connect_login_should_fallback(7000, EOS_ECT_EPIC_ID_TOKEN));
+    }
+
+    #[test]
+    fn strip_presence_flag_respects_api_version() {
+        let mut opts = [0u8; 64];
+        unsafe {
+            write_i32(opts.as_mut_ptr() as *mut c_void, 0, 1);
+            write_i32(opts.as_mut_ptr() as *mut c_void, 24, 1);
+        }
+        unsafe { strip_presence_flag(opts.as_ptr() as *const c_void, 24, 2) };
+        assert_eq!(unsafe { read_i32(opts.as_ptr() as *const c_void, 24) }, 1);
+        unsafe { strip_presence_flag(opts.as_ptr() as *const c_void, 24, 1) };
+        assert_eq!(unsafe { read_i32(opts.as_ptr() as *const c_void, 24) }, 0);
+    }
+
+    #[test]
+    fn connect_login_rewrites_steam_failure_into_device_id_fallback() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        reset_global_state();
+        std::env::remove_var("SF_EOS_DEVICE_ID_FALLBACK");
+        std::env::remove_var("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK");
+
+        // Shared test state.
+        static CALLBACK_CALLS: AtomicU32 = AtomicU32::new(0);
+        static CALLBACK_RESULT: AtomicU32 = AtomicU32::new(u32::MAX);
+        static CALLBACK_CLIENT_DATA: AtomicUsize = AtomicUsize::new(0);
+        static DEVICE_CREDS_API: AtomicU32 = AtomicU32::new(0);
+        static DEVICE_CREDS_TYPE: AtomicU32 = AtomicU32::new(0);
+        static DEVICE_OPTIONS_API: AtomicU32 = AtomicU32::new(0);
+        static DEVICE_USERLOGIN_API: AtomicU32 = AtomicU32::new(0);
+        CALLBACK_CALLS.store(0, Ordering::Release);
+        CALLBACK_RESULT.store(u32::MAX, Ordering::Release);
+        CALLBACK_CLIENT_DATA.store(0, Ordering::Release);
+        DEVICE_CREDS_API.store(0, Ordering::Release);
+        DEVICE_CREDS_TYPE.store(0, Ordering::Release);
+        DEVICE_OPTIONS_API.store(0, Ordering::Release);
+        DEVICE_USERLOGIN_API.store(0, Ordering::Release);
+
+        unsafe extern "win64" fn game_cb(info: *const c_void) {
+            let prefix = &*(info as *const CallbackInfoPrefix);
+            CALLBACK_CALLS.fetch_add(1, Ordering::AcqRel);
+            CALLBACK_RESULT.store(prefix.result_code as u32, Ordering::Release);
+            CALLBACK_CLIENT_DATA.store(prefix.client_data as usize, Ordering::Release);
+        }
+
+        unsafe extern "win64" fn mock_tick(_handle: EosHandle) {}
+
+        // Original Connect_Login: first call (Steam ticket) fails with 7000;
+        // second call (Device ID after fallback) succeeds with a fake user.
+        unsafe extern "win64" fn mock_connect_login(
+            _handle: EosHandle,
+            options: *const c_void,
+            client_data: *mut c_void,
+            callback: EosCallback,
+        ) {
+            let api = read_i32(options, 0);
+            let (creds_off, uli_off, _) =
+                connect_login_layout(api, std::mem::size_of::<usize>()).unwrap();
+            let creds = read_ptr(options, creds_off);
+            let c_api = read_i32(creds, 0);
+            let c_type = read_i32(creds, 16);
+            if c_type == EOS_ECT_STEAM_SESSION_TICKET {
+                let mut info = ConnectLoginCallbackInfo {
+                    result_code: EOS_CONNECT_EXTERNAL_TOKEN_VALIDATION_FAILED,
+                    client_data,
+                    local_user_id: null_mut(),
+                    continuance_token: null_mut(),
+                };
+                if let Some(cb) = callback {
+                    cb(&mut info as *mut _ as *const c_void);
+                }
+            } else {
+                DEVICE_CREDS_API.store(c_api as u32, Ordering::Release);
+                DEVICE_CREDS_TYPE.store(c_type as u32, Ordering::Release);
+                DEVICE_OPTIONS_API.store(api as u32, Ordering::Release);
+                let uli = uli_off
+                    .map(|off| read_ptr(options, off))
+                    .unwrap_or(null_mut());
+                if !uli.is_null() {
+                    DEVICE_USERLOGIN_API.store(read_i32(uli, 0) as u32, Ordering::Release);
+                }
+                let mut info = ConnectLoginCallbackInfo {
+                    result_code: EOS_SUCCESS,
+                    client_data,
+                    local_user_id: 0x4242 as *mut c_void,
+                    continuance_token: null_mut(),
+                };
+                if let Some(cb) = callback {
+                    cb(&mut info as *mut _ as *const c_void);
+                }
+            }
+        }
+
+        static DEVICE_CALLBACK_INVOKED: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "win64" fn mock_create_device_id(
+            _handle: EosHandle,
+            _options: *const c_void,
+            client_data: *mut c_void,
+            callback: EosCallback,
+        ) {
+            DEVICE_CALLBACK_INVOKED.fetch_add(1, Ordering::AcqRel);
+            let mut info = CallbackInfoPrefix {
+                result_code: EOS_DUPLICATE_NOT_ALLOWED,
+                client_data,
+            };
+            if let Some(cb) = callback {
+                cb(&mut info as *mut _ as *const c_void);
+            }
+        }
+
+        EOS_CONNECT_LOGIN_ORIG.store(mock_connect_login as *const () as usize, Ordering::Release);
+        EOS_CONNECT_CREATE_DEVICE_ID.store(
+            mock_create_device_id as *const () as usize,
+            Ordering::Release,
+        );
+        EOS_PLATFORM_TICK_ORIG.store(mock_tick as *const () as usize, Ordering::Release);
+
+        let creds = SyntheticConnectCredentials {
+            api_version: EOS_CONNECT_CREDENTIALS_API_LATEST,
+            token: b"steam-ticket\0".as_ptr() as *const c_char,
+            r#type: EOS_ECT_STEAM_SESSION_TICKET,
+        };
+        let opts = SyntheticConnectLoginOptions {
+            api_version: EOS_CONNECT_LOGIN_API_LATEST,
+            credentials: &creds,
+            user_login_info: std::ptr::null(),
+        };
+        let game_client_data = 0x1122 as *mut c_void;
+
+        unsafe {
+            hk_eos_connect_login(
+                0xABCD as EosHandle,
+                &opts as *const _ as *const c_void,
+                game_client_data,
+                Some(game_cb),
+            );
+            // Failure callback only queues fallback; game callback not yet called.
+            assert_eq!(CALLBACK_CALLS.load(Ordering::Acquire), 0);
+            // First EOS_Platform_Tick launches CreateDeviceId, whose synchronous
+            // callback retries Connect_Login with Device ID credentials and
+            // completes the original game callback.
+            hk_eos_platform_tick(0xABCD as EosHandle);
+        }
+        assert_eq!(DEVICE_CALLBACK_INVOKED.load(Ordering::Acquire), 1);
+        assert_eq!(CALLBACK_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(CALLBACK_RESULT.load(Ordering::Acquire), EOS_SUCCESS as u32);
+        assert_eq!(
+            CALLBACK_CLIENT_DATA.load(Ordering::Acquire),
+            game_client_data as usize
+        );
+        assert_eq!(DEVICE_CREDS_API.load(Ordering::Acquire), 1);
+        assert_eq!(
+            DEVICE_CREDS_TYPE.load(Ordering::Acquire),
+            EOS_ECT_DEVICEID_ACCESS_TOKEN as u32
+        );
+        assert_eq!(DEVICE_OPTIONS_API.load(Ordering::Acquire), 2);
+        assert_eq!(DEVICE_USERLOGIN_API.load(Ordering::Acquire), 1);
+
+        // Keep mutable variables referenced to document that caller-owned
+        // input structs are not modified by the hook.
+        let _ = (&creds, &opts);
+        reset_global_state();
+    }
+    #[test]
+    fn force_account_portal_legacy_api1_rewrites_credentials_without_padding_fields() {
+        let mut creds = SyntheticAuthCredentials {
+            api_version: 1,
+            id: b"id\0".as_ptr() as *const c_char,
+            token: b"tok\0".as_ptr() as *const c_char,
+            credential_type: EOS_LCT_EXTERNAL_AUTH,
+            system_auth_credentials_options: 0 as *mut c_void,
+            external_type: 0,
+        };
+        let mut options = SyntheticAuthLoginOptions {
+            api_version: 1,
+            credentials: &creds,
+            scope_flags: 0x7,
+            login_flags: 0,
+        };
+        let leaked = force_account_portal_options(
+            &mut options as *mut SyntheticAuthLoginOptions as *const c_void,
+        );
+        assert!(!leaked.is_null());
+        assert_eq!(unsafe { read_i32(leaked, 0) }, 1);
+        assert_eq!(unsafe { read_i32(leaked, 16) }, EOS_AS_BASIC_PROFILE);
+        let out_creds = unsafe { read_ptr(leaked, 8) };
+        assert_eq!(unsafe { read_i32(out_creds, 0) }, 1);
+        assert_eq!(unsafe { read_i32(out_creds, 24) }, EOS_LCT_ACCOUNT_PORTAL);
+        assert!(unsafe { read_ptr(out_creds, 8) }.is_null());
+        assert!(unsafe { read_ptr(out_creds, 16) }.is_null());
+        // Keep caller structs alive for the duration of the test.
+        creds.credential_type = EOS_LCT_EXTERNAL_AUTH;
+        let _ = (&creds, &options);
+    }
+
+    #[test]
+    fn account_portal_fallback_completes_connect_with_epic_id_token() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        reset_global_state();
+        std::env::set_var("SF_EOS_DEVICE_ID_FALLBACK", "0");
+        std::env::set_var("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK", "1");
+        std::env::set_var("SF_EOS_FORCE_ACCOUNT_PORTAL", "1");
+        static AUTH_LOGIN_API: AtomicU32 = AtomicU32::new(0);
+        static AUTH_CRED_API: AtomicU32 = AtomicU32::new(0);
+        static AUTH_CRED_TYPE: AtomicU32 = AtomicU32::new(0);
+        static AUTH_CRED_EXT: AtomicU32 = AtomicU32::new(0);
+        static AUTH_COPY_CALLS: AtomicU32 = AtomicU32::new(0);
+        static AUTH_RELEASE_CALLS: AtomicU32 = AtomicU32::new(0);
+        static CONNECT_RETRY_TYPE: AtomicU32 = AtomicU32::new(0);
+        static CONNECT_RETRY_API: AtomicU32 = AtomicU32::new(0);
+        static GAME_CALLS: AtomicU32 = AtomicU32::new(0);
+        static GAME_RESULT: AtomicU32 = AtomicU32::new(u32::MAX);
+        static GAME_CLIENT_DATA: AtomicUsize = AtomicUsize::new(0);
+        static GAME_USER_ID: AtomicUsize = AtomicUsize::new(0);
+        AUTH_LOGIN_API.store(0, Ordering::Release);
+        AUTH_CRED_API.store(0, Ordering::Release);
+        AUTH_CRED_TYPE.store(0, Ordering::Release);
+        AUTH_CRED_EXT.store(0, Ordering::Release);
+        AUTH_COPY_CALLS.store(0, Ordering::Release);
+        AUTH_RELEASE_CALLS.store(0, Ordering::Release);
+        CONNECT_RETRY_TYPE.store(0, Ordering::Release);
+        CONNECT_RETRY_API.store(0, Ordering::Release);
+        GAME_CALLS.store(0, Ordering::Release);
+        GAME_RESULT.store(u32::MAX, Ordering::Release);
+        GAME_CLIENT_DATA.store(0, Ordering::Release);
+        GAME_USER_ID.store(0, Ordering::Release);
+
+        unsafe extern "win64" fn game_cb(info: *const c_void) {
+            let prefix = &*(info as *const CallbackInfoPrefix);
+            let detail = &*(info as *const ConnectLoginCallbackInfo);
+            GAME_CALLS.fetch_add(1, Ordering::AcqRel);
+            GAME_RESULT.store(prefix.result_code as u32, Ordering::Release);
+            GAME_CLIENT_DATA.store(prefix.client_data as usize, Ordering::Release);
+            GAME_USER_ID.store(detail.local_user_id as usize, Ordering::Release);
+        }
+
+        unsafe extern "win64" fn mock_tick(_handle: EosHandle) {}
+
+        unsafe extern "win64" fn mock_get_auth_interface(_handle: EosHandle) -> EosHandle {
+            0xA0 as EosHandle
+        }
+
+        unsafe extern "win64" fn mock_auth_login(
+            _handle: EosHandle,
+            options: *const c_void,
+            client_data: *mut c_void,
+            callback: EosCallback,
+        ) {
+            let api = read_i32(options, 0);
+            let creds = read_ptr(options, 8);
+            AUTH_LOGIN_API.store(api as u32, Ordering::Release);
+            AUTH_CRED_API.store(read_i32(creds, 0) as u32, Ordering::Release);
+            AUTH_CRED_TYPE.store(read_i32(creds, 24) as u32, Ordering::Release);
+            AUTH_CRED_EXT.store(read_i32(creds, 40) as u32, Ordering::Release);
+            let mut info = AuthLoginCallbackInfo {
+                result_code: EOS_SUCCESS,
+                client_data,
+                local_user_id: 0x1111 as EosHandle,
+                pin_grant_info: std::ptr::null(),
+                continuance_token: null_mut(),
+                account_feature_restricted_info: std::ptr::null(),
+                selected_account_id: null_mut(),
+            };
+            if let Some(cb) = callback {
+                cb(&mut info as *mut _ as *const c_void);
+            }
+        }
+
+        static JWT: &[u8] = b"epic-id-token\0";
+
+        unsafe extern "win64" fn mock_copy_id_token(
+            _handle: EosHandle,
+            options: *const AuthCopyIdTokenOptions,
+            out_token: *mut *mut AuthIdToken,
+        ) -> EosResult {
+            AUTH_COPY_CALLS.fetch_add(1, Ordering::AcqRel);
+            let token = Box::new(AuthIdToken {
+                api_version: 1,
+                account_id: (*options).account_id,
+                json_web_token: JWT.as_ptr() as *const c_char,
+            });
+            *out_token = Box::into_raw(token);
+            EOS_SUCCESS
+        }
+
+        unsafe extern "win64" fn mock_release_id_token(token: *mut AuthIdToken) {
+            AUTH_RELEASE_CALLS.fetch_add(1, Ordering::AcqRel);
+            if !token.is_null() {
+                drop(Box::from_raw(token));
+            }
+        }
+
+        unsafe extern "win64" fn mock_connect_login(
+            _handle: EosHandle,
+            options: *const c_void,
+            client_data: *mut c_void,
+            callback: EosCallback,
+        ) {
+            let api = read_i32(options, 0);
+            let creds = read_ptr(options, 8);
+            let cred_type = read_i32(creds, 16);
+            let mut info = ConnectLoginCallbackInfo {
+                result_code: EOS_SUCCESS,
+                client_data,
+                local_user_id: 0x2222 as EosHandle,
+                continuance_token: null_mut(),
+            };
+            if cred_type == EOS_ECT_EPIC_ID_TOKEN {
+                CONNECT_RETRY_TYPE.store(cred_type as u32, Ordering::Release);
+                CONNECT_RETRY_API.store(api as u32, Ordering::Release);
+            } else {
+                info.result_code = 7000;
+            }
+            if let Some(cb) = callback {
+                cb(&mut info as *mut _ as *const c_void);
+            }
+        }
+
+        remember_platform_handle(0xBEEF as EosHandle, "test");
+        EOS_PLATFORM_GET_AUTH_INTERFACE.store(
+            mock_get_auth_interface as *const () as usize,
+            Ordering::Release,
+        );
+        EOS_PLATFORM_TICK_ORIG.store(mock_tick as *const () as usize, Ordering::Release);
+        EOS_AUTH_LOGIN_ORIG.store(mock_auth_login as *const () as usize, Ordering::Release);
+        EOS_AUTH_COPY_ID_TOKEN.store(mock_copy_id_token as *const () as usize, Ordering::Release);
+        EOS_AUTH_ID_TOKEN_RELEASE.store(
+            mock_release_id_token as *const () as usize,
+            Ordering::Release,
+        );
+        EOS_CONNECT_LOGIN_ORIG.store(mock_connect_login as *const () as usize, Ordering::Release);
+
+        let creds = SyntheticConnectCredentials {
+            api_version: EOS_CONNECT_CREDENTIALS_API_LATEST,
+            token: b"steam-ticket\0".as_ptr() as *const c_char,
+            r#type: EOS_ECT_STEAM_SESSION_TICKET,
+        };
+        let opts = SyntheticConnectLoginOptions {
+            api_version: EOS_CONNECT_LOGIN_API_LATEST,
+            credentials: &creds,
+            user_login_info: std::ptr::null(),
+        };
+        let game_client_data = 0x3344 as *mut c_void;
+        unsafe {
+            hk_eos_connect_login(
+                0xC0 as EosHandle,
+                &opts as *const _ as *const c_void,
+                game_client_data,
+                Some(game_cb),
+            );
+            assert_eq!(GAME_CALLS.load(Ordering::Acquire), 0);
+            hk_eos_platform_tick(0xBEEF as EosHandle);
+        }
+        assert_eq!(GAME_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(GAME_RESULT.load(Ordering::Acquire), EOS_SUCCESS as u32);
+        assert_eq!(
+            GAME_CLIENT_DATA.load(Ordering::Acquire),
+            game_client_data as usize
+        );
+        assert_eq!(GAME_USER_ID.load(Ordering::Acquire), 0x2222);
+        assert_eq!(AUTH_LOGIN_API.load(Ordering::Acquire), 2);
+        assert_eq!(AUTH_CRED_API.load(Ordering::Acquire), 3);
+        assert_eq!(
+            AUTH_CRED_TYPE.load(Ordering::Acquire),
+            EOS_LCT_ACCOUNT_PORTAL as u32
+        );
+        assert_eq!(AUTH_CRED_EXT.load(Ordering::Acquire), 0);
+        assert_eq!(AUTH_COPY_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(AUTH_RELEASE_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(
+            CONNECT_RETRY_TYPE.load(Ordering::Acquire),
+            EOS_ECT_EPIC_ID_TOKEN as u32
+        );
+        assert_eq!(CONNECT_RETRY_API.load(Ordering::Acquire), 2);
+
+        // A second tick must not redeliver anything.
+        unsafe { hk_eos_platform_tick(0xBEEF as EosHandle) };
+        assert_eq!(GAME_CALLS.load(Ordering::Acquire), 1);
+
+        std::env::remove_var("SF_EOS_DEVICE_ID_FALLBACK");
+        std::env::remove_var("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK");
+        std::env::remove_var("SF_EOS_FORCE_ACCOUNT_PORTAL");
+        reset_global_state();
+    }
+
+    #[test]
+    fn account_portal_timeout_delivers_failure_once_and_ignores_late_callback() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        reset_global_state();
+        std::env::set_var("SF_EOS_DEVICE_ID_FALLBACK", "0");
+        std::env::set_var("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK", "1");
+        std::env::set_var("SF_EOS_FORCE_ACCOUNT_PORTAL", "1");
+        static GAME_CALLS: AtomicU32 = AtomicU32::new(0);
+        static GAME_RESULT: AtomicU32 = AtomicU32::new(u32::MAX);
+        static GAME_CLIENT_DATA: AtomicUsize = AtomicUsize::new(0);
+        static PENDING_CLIENT_DATA: AtomicUsize = AtomicUsize::new(0);
+        static PENDING_CALLBACK: AtomicUsize = AtomicUsize::new(0);
+        GAME_CALLS.store(0, Ordering::Release);
+        GAME_RESULT.store(u32::MAX, Ordering::Release);
+        GAME_CLIENT_DATA.store(0, Ordering::Release);
+        PENDING_CLIENT_DATA.store(0, Ordering::Release);
+        PENDING_CALLBACK.store(0, Ordering::Release);
+
+        unsafe extern "win64" fn game_cb(info: *const c_void) {
+            let prefix = &*(info as *const CallbackInfoPrefix);
+            GAME_CALLS.fetch_add(1, Ordering::AcqRel);
+            GAME_RESULT.store(prefix.result_code as u32, Ordering::Release);
+            GAME_CLIENT_DATA.store(prefix.client_data as usize, Ordering::Release);
+        }
+        unsafe extern "win64" fn mock_tick(_handle: EosHandle) {}
+        unsafe extern "win64" fn mock_get_auth_interface(_handle: EosHandle) -> EosHandle {
+            0xA0 as EosHandle
+        }
+        unsafe extern "win64" fn mock_auth_login(
+            _handle: EosHandle,
+            _options: *const c_void,
+            client_data: *mut c_void,
+            callback: EosCallback,
+        ) {
+            // Defer the callback until after the fallback timeout.
+            PENDING_CLIENT_DATA.store(client_data as usize, Ordering::Release);
+            PENDING_CALLBACK.store(
+                callback.map(|cb| cb as *const () as usize).unwrap_or(0),
+                Ordering::Release,
+            );
+        }
+        unsafe extern "win64" fn mock_connect_login(
+            _handle: EosHandle,
+            _options: *const c_void,
+            client_data: *mut c_void,
+            callback: EosCallback,
+        ) {
+            let mut info = ConnectLoginCallbackInfo {
+                result_code: 7000,
+                client_data,
+                local_user_id: null_mut(),
+                continuance_token: null_mut(),
+            };
+            if let Some(cb) = callback {
+                cb(&mut info as *mut _ as *const c_void);
+            }
+        }
+
+        remember_platform_handle(0xBEEF as EosHandle, "test-timeout");
+        EOS_PLATFORM_GET_AUTH_INTERFACE.store(
+            mock_get_auth_interface as *const () as usize,
+            Ordering::Release,
+        );
+        EOS_PLATFORM_TICK_ORIG.store(mock_tick as *const () as usize, Ordering::Release);
+        EOS_AUTH_LOGIN_ORIG.store(mock_auth_login as *const () as usize, Ordering::Release);
+        EOS_CONNECT_LOGIN_ORIG.store(mock_connect_login as *const () as usize, Ordering::Release);
+
+        let creds = SyntheticConnectCredentials {
+            api_version: EOS_CONNECT_CREDENTIALS_API_LATEST,
+            token: b"steam-ticket\0".as_ptr() as *const c_char,
+            r#type: EOS_ECT_STEAM_SESSION_TICKET,
+        };
+        let opts = SyntheticConnectLoginOptions {
+            api_version: EOS_CONNECT_LOGIN_API_LATEST,
+            credentials: &creds,
+            user_login_info: std::ptr::null(),
+        };
+        let game_client_data = 0x5566 as *mut c_void;
+        unsafe {
+            hk_eos_connect_login(
+                0xC0 as EosHandle,
+                &opts as *const _ as *const c_void,
+                game_client_data,
+                Some(game_cb),
+            );
+            hk_eos_platform_tick(0xBEEF as EosHandle); // start at tick=1
+        }
+        assert_eq!(GAME_CALLS.load(Ordering::Acquire), 0);
+        assert_ne!(PENDING_CALLBACK.load(Ordering::Acquire), 0);
+        unsafe {
+            // 1 + 900 ticks triggers the Account Portal timeout.
+            hk_eos_platform_tick(0xBEEF as EosHandle);
+            for _ in 0..899 {
+                mock_tick(0xBEEF as EosHandle);
+                TICK_COUNT.fetch_add(1, Ordering::Relaxed);
+            }
+            hk_eos_platform_tick(0xBEEF as EosHandle);
+        }
+        assert_eq!(GAME_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(GAME_RESULT.load(Ordering::Acquire), 7000);
+        assert_eq!(
+            GAME_CLIENT_DATA.load(Ordering::Acquire),
+            game_client_data as usize
+        );
+        // Late EOS callback arrives after timeout: must be dropped silently.
+        unsafe {
+            let callback: unsafe extern "win64" fn(*const c_void) =
+                std::mem::transmute(PENDING_CALLBACK.load(Ordering::Acquire));
+            let mut info = AuthLoginCallbackInfo {
+                result_code: EOS_SUCCESS,
+                client_data: PENDING_CLIENT_DATA.load(Ordering::Acquire) as *mut c_void,
+                local_user_id: 0x1111 as EosHandle,
+                pin_grant_info: std::ptr::null(),
+                continuance_token: null_mut(),
+                account_feature_restricted_info: std::ptr::null(),
+                selected_account_id: null_mut(),
+            };
+            callback(&mut info as *mut _ as *const c_void);
+        }
+        assert_eq!(GAME_CALLS.load(Ordering::Acquire), 1);
+
+        std::env::remove_var("SF_EOS_DEVICE_ID_FALLBACK");
+        std::env::remove_var("SF_EOS_CONNECT_ACCOUNT_PORTAL_FALLBACK");
+        std::env::remove_var("SF_EOS_FORCE_ACCOUNT_PORTAL");
+        reset_global_state();
     }
 }

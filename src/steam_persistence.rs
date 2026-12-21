@@ -51,6 +51,29 @@ pub fn persist_state(
 ) -> io::Result<PersistenceReport> {
     let mut report = PersistenceReport::default();
 
+    #[cfg(windows)]
+    if !depot_keys.is_empty() {
+        for (depot_id, key) in depot_keys {
+            if key.len() != 32 {
+                continue;
+            }
+            let before = crate::windows_support::read_depot_key(*depot_id);
+            if before.as_deref() == Some(key.as_slice()) {
+                continue;
+            }
+            match crate::windows_support::write_depot_key(*depot_id, key) {
+                Ok(()) => {
+                    if before.is_some() {
+                        report.depot_keys_updated += 1;
+                    } else {
+                        report.depot_keys_added += 1;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
     let config_path = steam_dir.join("config/config.vdf");
     if config_path.is_file() {
         let mut text = std::fs::read_to_string(&config_path)?;
@@ -75,7 +98,7 @@ pub fn persist_state(
     }
 
     let app_ids = dedup_ids(app_ids);
-    if app_ids.is_empty() {
+    if app_ids.is_empty() || cfg!(windows) {
         return Ok(report);
     }
 
@@ -381,6 +404,7 @@ fn find_block_in_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
     use crate::runtime::RuntimeUpdate;
 
     fn config_vdf_without_compat() -> &'static str {
@@ -488,6 +512,7 @@ mod tests {
         assert_eq!(merged.text.matches('}').count(), input.matches('}').count());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn persist_runtime_state_writes_config_and_user_compat_files() {
         let root = tempfile::tempdir().unwrap();

@@ -1,0 +1,17 @@
+[package]
+name = "freebooter-eos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Version-aware native EOS SDK hooks shared by the Linux and Windows launchers"
+
+[dependencies]
+parking_lot = "0.12"
+retour.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

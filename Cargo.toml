@@ -4,6 +4,10 @@ members = [
     ".",
     "crates/luatools",
     "crates/freebooter-injector",
+    "crates/freebooter-eos",
+    "crates/freebooter-windows-loader",
+    "crates/freebooter-windows-core",
+    "crates/freebooter-windows-eos",
     "crates/steamstub-drm",
 ]
 
@@ -38,6 +42,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
 [workspace.dependencies]
 retour = "=0.4.0-alpha.4"
 
@@ -47,3 +54,6 @@ path = "src/bin/freebooterctl.rs"
 
 [dev-dependencies]
 tempfile = "3"
+
+[patch.crates-io]
+gpui-pre-windows = { path = "crates/vendor/gpui-pre-windows" }

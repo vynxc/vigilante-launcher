@@ -25,7 +25,7 @@ pub enum LoaderHint {
     None,
 }
 
-/// Auto-detects a native Steam install without touching the registry.
+/// Auto-detects a native Steam install.
 pub fn detect_steam_path() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     for var in [
@@ -40,12 +40,37 @@ pub fn detect_steam_path() -> Option<PathBuf> {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        if let Some(path) = freebooter_core::windows_support::steam_path_from_registry() {
+            candidates.push(path);
+        }
+        for (var, suffix) in [
+            ("ProgramFiles(x86)", "Steam"),
+            ("ProgramFiles", "Steam"),
+            ("LOCALAPPDATA", "Steam"),
+        ] {
+            if let Ok(base) = std::env::var(var) {
+                if !base.trim().is_empty() {
+                    candidates.push(PathBuf::from(base).join(suffix));
+                }
+            }
+        }
+    }
     if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join(".local/share/Steam"));
-        candidates.push(home.join(".steam/steam"));
-        candidates.push(home.join(".steam/root"));
-        candidates.push(home.join(".var/app/com.valvesoftware.Steam/data/Steam"));
-        candidates.push(home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+        #[cfg(not(windows))]
+        {
+            candidates.push(home.join(".local/share/Steam"));
+            candidates.push(home.join(".steam/steam"));
+            candidates.push(home.join(".steam/root"));
+            candidates.push(home.join(".var/app/com.valvesoftware.Steam/data/Steam"));
+            candidates.push(home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+        }
+        #[cfg(windows)]
+        {
+            candidates.push(home.join("AppData/Local/Steam"));
+            candidates.push(home.join("Program Files (x86)/Steam"));
+        }
     }
     if let Ok(data) = std::env::var("XDG_DATA_HOME") {
         candidates.push(PathBuf::from(data).join("Steam"));
@@ -72,7 +97,18 @@ pub fn normalize_path(path: &Path) -> PathBuf {
             return home.join(rest);
         }
     }
-    fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed))
+    let resolved = fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+    #[cfg(windows)]
+    {
+        let text = resolved.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+    }
+    resolved
 }
 
 pub fn effective_steam_path(settings: &SettingsService) -> Option<PathBuf> {
@@ -83,24 +119,40 @@ pub fn effective_steam_path(settings: &SettingsService) -> Option<PathBuf> {
 }
 
 pub fn steam_launcher_path(root: &Path) -> PathBuf {
-    let sh = root.join("steam.sh");
-    if sh.exists() {
-        return sh;
+    #[cfg(windows)]
+    {
+        return root.join("Steam.exe");
     }
-    let bin = root.join("steam");
-    if bin.exists() {
-        return bin;
+    #[cfg(not(windows))]
+    {
+        let sh = root.join("steam.sh");
+        if sh.exists() {
+            return sh;
+        }
+        let bin = root.join("steam");
+        if bin.exists() {
+            return bin;
+        }
+        sh
     }
-    sh
 }
 
 pub fn is_valid_steam(root: &Path) -> bool {
     if !root.is_dir() {
         return false;
     }
-    root.join("steam.sh").exists()
-        || root.join("steam").exists()
-        || (root.join("linux64/steamclient.so").exists() && root.join("steamapps").is_dir())
+    #[cfg(windows)]
+    {
+        root.join("Steam.exe").exists()
+            || root.join("steam.exe").exists()
+            || root.join("steamclient64.dll").exists()
+    }
+    #[cfg(not(windows))]
+    {
+        root.join("steam.sh").exists()
+            || root.join("steam").exists()
+            || (root.join("linux64/steamclient.so").exists() && root.join("steamapps").is_dir())
+    }
 }
 
 pub fn st_plug_in_dir(root: &Path) -> PathBuf {
@@ -311,6 +363,7 @@ pub fn app_install_state(steam_root: &Path, app_id: i64) -> Option<AppInstallFin
     None
 }
 
+#[cfg(not(windows))]
 pub fn is_steam_running() -> bool {
     let Ok(entries) = fs::read_dir("/proc") else {
         return false;
@@ -343,6 +396,50 @@ pub fn is_steam_running() -> bool {
     false
 }
 
+#[cfg(windows)]
+fn windows_steam_pids() -> Vec<u32> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot == -1isize as *mut std::ffi::c_void {
+            return out;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+                if name.eq_ignore_ascii_case("steam.exe")
+                    && entry.th32ProcessID != std::process::id()
+                {
+                    out.push(entry.th32ProcessID);
+                }
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    out
+}
+
+#[cfg(windows)]
+pub fn is_steam_running() -> bool {
+    !windows_steam_pids().is_empty()
+}
+
+#[cfg(not(windows))]
 pub fn stop_steam() {
     let _ = Command::new("pkill")
         .args(["-TERM", "-x", "steam"])
@@ -362,6 +459,41 @@ pub fn stop_steam() {
     }
 }
 
+#[cfg(windows)]
+fn windows_command(program: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new(program);
+    // CREATE_NO_WINDOW: GUI builds should not flash console windows.
+    cmd.creation_flags(0x0800_0000);
+    cmd
+}
+
+#[cfg(windows)]
+pub fn stop_steam() {
+    // Ask Steam windows to close first; taskkill without /F posts WM_CLOSE.
+    let _ = windows_command("taskkill")
+        .args(["/IM", "steam.exe", "/T"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) && is_steam_running() {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if is_steam_running() {
+        let _ = windows_command("taskkill")
+            .args(["/F", "/IM", "steam.exe", "/T"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) && is_steam_running() {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+}
+
+#[cfg(not(windows))]
 pub fn start_steam(root: &Path) -> bool {
     // Prefer the steam-freebooter launcher so Steam always starts injected.
     if let Some(launcher) = crate::freebooter::launcher_path() {
@@ -385,6 +517,23 @@ pub fn start_steam(root: &Path) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+#[cfg(windows)]
+pub fn start_steam(root: &Path) -> bool {
+    let launcher = root.join("Steam.exe");
+    if !launcher.is_file() {
+        return false;
+    }
+    use std::os::windows::process::CommandExt;
+    Command::new(&launcher)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x0000_0008) // DETACHED_PROCESS: let Steam own its window lifetime
         .spawn()
         .is_ok()
 }

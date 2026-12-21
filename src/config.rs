@@ -181,22 +181,93 @@ pub fn config_dir() -> Result<PathBuf, ConfigError> {
     if let Some(dir) = std::env::var_os("FREEBOOTER_CONFIG_DIR") {
         return Ok(PathBuf::from(dir));
     }
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
-        return Ok(PathBuf::from(dir).join("steam-freebooter"));
+    #[cfg(windows)]
+    {
+        if let Some(dir) = std::env::var_os("APPDATA") {
+            return Ok(PathBuf::from(dir).join("steam-freebooter"));
+        }
+        let home = std::env::var_os("USERPROFILE").ok_or(ConfigError::NoHome)?;
+        return Ok(PathBuf::from(home)
+            .join("AppData")
+            .join("Roaming")
+            .join("steam-freebooter"));
     }
-    let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
-    Ok(PathBuf::from(home).join(".config/steam-freebooter"))
+    #[cfg(not(windows))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
+            return Ok(PathBuf::from(dir).join("steam-freebooter"));
+        }
+        let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
+        Ok(PathBuf::from(home).join(".config/steam-freebooter"))
+    }
 }
 
 pub fn data_dir() -> Result<PathBuf, ConfigError> {
     if let Some(dir) = std::env::var_os("FREEBOOTER_DATA_DIR") {
         return Ok(PathBuf::from(dir));
     }
-    if let Some(dir) = std::env::var_os("XDG_DATA_HOME") {
-        return Ok(PathBuf::from(dir).join("steam-freebooter"));
+    #[cfg(windows)]
+    {
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+            return Ok(PathBuf::from(dir).join("steam-freebooter"));
+        }
+        if let Some(dir) = std::env::var_os("APPDATA") {
+            return Ok(PathBuf::from(dir).join("steam-freebooter"));
+        }
+        let home = std::env::var_os("USERPROFILE").ok_or(ConfigError::NoHome)?;
+        return Ok(PathBuf::from(home)
+            .join("AppData")
+            .join("Local")
+            .join("steam-freebooter"));
     }
-    let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
-    Ok(PathBuf::from(home).join(".local/share/steam-freebooter"))
+    #[cfg(not(windows))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_DATA_HOME") {
+            return Ok(PathBuf::from(dir).join("steam-freebooter"));
+        }
+        let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
+        Ok(PathBuf::from(home).join(".local/share/steam-freebooter"))
+    }
+}
+
+/// Persistent state directory (crash guard, caches).
+pub fn state_dir() -> Result<PathBuf, ConfigError> {
+    if let Some(dir) = std::env::var_os("FREEBOOTER_STATE_DIR") {
+        return Ok(PathBuf::from(dir));
+    }
+    #[cfg(windows)]
+    {
+        return Ok(data_dir()?.join("state"));
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_STATE_HOME") {
+            return Ok(PathBuf::from(dir).join("steam-freebooter"));
+        }
+        let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
+        Ok(PathBuf::from(home).join(".local/state/steam-freebooter"))
+    }
+}
+
+/// Canonical event log location used by the client core and desktop app.
+pub fn event_log_path() -> Result<PathBuf, ConfigError> {
+    if let Some(path) = std::env::var_os("FREEBOOTER_EVENT_LOG") {
+        return Ok(PathBuf::from(path));
+    }
+    #[cfg(windows)]
+    {
+        Ok(data_dir()?.join("logs").join("events.jsonl"))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(state_dir()?.join("events.jsonl"))
+    }
+}
+
+/// Directory for cached per-build pattern files downloaded from the public
+/// pattern channel.
+pub fn pattern_cache_dir() -> Result<PathBuf, ConfigError> {
+    Ok(data_dir()?.join("patterns").join("steamclient"))
 }
 
 pub fn default_config_path() -> Result<PathBuf, ConfigError> {
@@ -229,12 +300,48 @@ pub fn default_steam_dir() -> Result<PathBuf, ConfigError> {
     if let Some(dir) = std::env::var_os("FREEBOOTER_STEAM_DIR") {
         return Ok(PathBuf::from(dir));
     }
-    let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
-    let steam = PathBuf::from(&home).join(".steam/steam");
-    if steam.exists() {
-        return Ok(steam);
+    #[cfg(windows)]
+    {
+        if let Some(path) = crate::windows_support::steam_path_from_registry() {
+            if path.is_dir() {
+                return Ok(path);
+            }
+        }
+        for key in ["STEAM_DIR", "STEAM_ROOT", "LUATOOLS_STEAM_DIR"] {
+            if let Some(dir) = std::env::var_os(key) {
+                let path = PathBuf::from(dir);
+                if path.is_dir() {
+                    return Ok(path);
+                }
+            }
+        }
+        for (var, suffix) in [
+            ("ProgramFiles(x86)", "Steam"),
+            ("ProgramFiles", "Steam"),
+            ("LOCALAPPDATA", "Steam"),
+        ] {
+            if let Some(base) = std::env::var_os(var) {
+                let path = PathBuf::from(base).join(suffix);
+                if path.is_dir() {
+                    return Ok(path);
+                }
+            }
+        }
+        let home = std::env::var_os("USERPROFILE").ok_or(ConfigError::NoHome)?;
+        Ok(PathBuf::from(home)
+            .join("AppData")
+            .join("Local")
+            .join("Steam"))
     }
-    Ok(PathBuf::from(home).join(".local/share/Steam"))
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
+        let steam = PathBuf::from(&home).join(".steam/steam");
+        if steam.exists() {
+            return Ok(steam);
+        }
+        Ok(PathBuf::from(home).join(".local/share/Steam"))
+    }
 }
 
 pub fn hubcap_api_key(config: &Config) -> Option<String> {

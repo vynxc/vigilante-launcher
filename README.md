@@ -15,6 +15,12 @@ app, steam-freebooter core, and steamstub-drm work.
 - `crates/freebooter-injector` — Linux preload/audit injector (x86_64 SteamRT3 +
   legacy i686) with Steam ownership/depot/cloud hooks, automatic Spacewar/EOS
   launch fixes, version-aware EOS native hooks, and crash-loop protection.
+- `crates/freebooter-eos` — shared version-aware EOS SDK in-memory hooks used by
+  both Linux (`LD_PRELOAD`) and the Windows game payload.
+- `crates/freebooter-windows-loader` / `freebooter-windows-core` /
+  `freebooter-windows-eos` — Windows `hid.dll` proxy loader, Steam hook core
+  (`vigilante_core.dll`), and EOS game payload (`vigilante_eos.dll`). Their
+  built DLLs are embedded in the Windows desktop app.
 - `crates/steamstub-drm` — SteamStub v3 unpacking crate.
 
 The old in-Steam CEF UI (store/settings panel, remote-debugging port 8080) has
@@ -62,13 +68,42 @@ injector and copy the resulting `.so` there before building the app.
 - **Self-update resilience**: preload is re-applied on Steam's own
   `steamrt64/steam` re-exec so post-update relaunches stay patched.
 
-## Windows support research
+## Windows support
 
-Windows x64 support is researched and implementation-ready: loader design
-(`hid.dll` proxy), current `steamclient64.dll` 11.34.72.15 verified signatures,
-VFT indices, portability checklist, EOS strategy, and phased plan are in
-[`docs/windows-support.md`](docs/windows-support.md) with code constants in
-`crates/freebooter-injector/src/win64_patterns.rs`.
+Windows x64 support is implemented and validated on Windows 11:
+
+- `hid.dll` proxy loader in the Steam folder forwards all 47 HID exports to the
+  real System32 DLL and loads `vigilante_core.dll` only inside `steam.exe`;
+  installers refuse to clobber third-party `hid.dll`/`winmm.dll`/`version.dll`.
+- `vigilante_core.dll` installs Steam ownership/depot/package/packet hooks using
+  runtime signature resolution (embedded verified patterns plus cached/online
+  `steam-monitor` TOMLs), with Registry depot-key persistence, Lua hot reload,
+  SteamStub sweeps, and crash-loop protection.
+- Spacewar `spacewar_fix` rewrites `CGameID` real app ID → 480 in
+  `CUser::SpawnProcess`, preserves the real ID for Steam identity env and name
+  reporting, and rewrites outgoing `CMsgClientGamesPlayed` entries.
+- Automatic EOS handoff detects `EOSSDK-Win64-Shipping.dll`, sets `SF_EOS_*`
+  variables, rewrites identity env in `CreateProcessW`/`CreateProcessA`, and
+  injects `vigilante_eos.dll` into the game and its 64-bit children. EOS hooks
+  handle API-versioned auth structs, AccountPortal/Device ID login fallbacks,
+  lobby presence flags, and platform-option suppression.
+- Windows autostart uses the per-user Registry Run value and preserves existing
+  Steam Run entries. Desktop paths use `%APPDATA%`/`%LOCALAPPDATA%`.
+
+See [`docs/windows-support.md`](docs/windows-support.md) for architecture,
+build steps, exact Spacewar/EOS semantics, and the Windows 11/Wine validation
+matrix.
+
+### Building the Windows runtime
+
+```bash
+cargo build --release --target x86_64-pc-windows-gnu \
+  -p freebooter-windows-loader -p freebooter-windows-core -p freebooter-windows-eos
+cp target/x86_64-pc-windows-gnu/release/freebooter_hid.dll crates/luatools/vendor/freebooter/win64/hid.dll
+cp target/x86_64-pc-windows-gnu/release/vigilante_core.dll crates/luatools/vendor/freebooter/win64/vigilante_core.dll
+cp target/x86_64-pc-windows-gnu/release/vigilante_eos.dll crates/luatools/vendor/freebooter/win64/vigilante_eos.dll
+cargo build --release --target x86_64-pc-windows-gnu -p luatools
+```
 
 ## Configuration
 

@@ -165,7 +165,7 @@ pub const CUTL_MEMORY_GROW: Win64Pattern = Win64Pattern {
 
 pub const CLOSE_APP_CLOUD: Win64Pattern = Win64Pattern {
     name: "CloseAppCloud",
-    pattern: "48 89 5C 24 10 57 48 83 EC 30 8B FA 48 8B D9 85 D2 75 33 48 8B 0D 4E 94",
+    pattern: "48 89 5C 24 10 57 48 83 EC 30 8B FA 48 8B D9 85 D2 75 33 48 8B 0D",
     rva: 0xb2dfb0,
     stolen_bytes: 15,
     notes: "local cloud hook surface",
@@ -277,7 +277,7 @@ pub const OPTED_IN_MASK: Win64Pattern = Win64Pattern {
 
 pub const PCH_MSG_NAME_FROM_EMSG: Win64Pattern = Win64Pattern {
     name: "PchMsgNameFromEMsg",
-    pattern: "48 89 5C 24 08 57 48 83 EC 20 8B D9 E8 9F F7 FF FF 48 8B 15 70 FF 55 00",
+    pattern: "48 89 5C 24 08 57 48 83 EC 20 8B D9 E8 ?? ?? ?? ?? 48 8B 15",
     rva: 0xe15590,
     stolen_bytes: 17,
     notes: "EMsg name helper",
@@ -316,6 +316,35 @@ pub const SEND_CALLBACK_TO_PIPE: Win64Pattern = Win64Pattern {
     notes: "license/app reload callback dispatch",
 };
 
+// ---- Alternate signatures observed in later Steam Beta builds ----
+// Kept as fallbacks so a client update that only shifts RIP-relative
+// displacements or field offsets still resolves the hook without requiring
+// a fresh pattern download. See `docs/windows-support.md`.
+
+pub const CLOSE_APP_CLOUD_V2: Win64Pattern = Win64Pattern {
+    name: "CloseAppCloudV2",
+    pattern: "48 89 5C 24 10 57 48 83 EC 30 8B FA 48 8B D9 85 D2 75 33 48 8B 0D",
+    rva: 0xb2e290,
+    stolen_bytes: 15,
+    notes: "later Beta variant; wildcarded RIP displacement tail",
+};
+
+pub const MARK_LICENSE_AS_CHANGED_V2: Win64Pattern = Win64Pattern {
+    name: "MarkLicenseAsChangedV2",
+    pattern: "48 89 5C 24 20 89 54 24 10 55 56 57 48 83 EC 20 83 B9 5C 24 00 00 00 44",
+    rva: 0xad5750,
+    stolen_bytes: 16,
+    notes: "later Beta variant; CUser license field offset moved 0x242c -> 0x245c",
+};
+
+pub const PCH_MSG_NAME_FROM_EMSG_V2: Win64Pattern = Win64Pattern {
+    name: "PchMsgNameFromEMsgV2",
+    pattern: "48 89 5C 24 08 57 48 83 EC 20 8B D9 E8 ?? ?? ?? ?? 48 8B 15",
+    rva: 0xe15870,
+    stolen_bytes: 17,
+    notes: "later Beta variant with wildcarded relative call/load",
+};
+
 pub const ALL_PATTERNS: &[Win64Pattern] = &[
     CUSER_CHECK_APP_OWNERSHIP,
     CUSER_GET_SUBSCRIBED_APPS,
@@ -350,6 +379,9 @@ pub const ALL_PATTERNS: &[Win64Pattern] = &[
     RECV_PKT,
     REMOTE_STORAGE_RESOLVE_PATH,
     SEND_CALLBACK_TO_PIPE,
+    CLOSE_APP_CLOUD_V2,
+    MARK_LICENSE_AS_CHANGED_V2,
+    PCH_MSG_NAME_FROM_EMSG_V2,
 ];
 
 /// Verified interface-map vtable locations in the same Windows build.

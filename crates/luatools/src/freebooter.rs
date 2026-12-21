@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -30,24 +31,65 @@ const DEV_LAUNCHER: &str = "bin/freebooter-steam";
 const BUNDLED_VERSION: &str = "vigilante-2026.12.21-auto-eos-safety-x86_64";
 /// Updated 64-bit SteamRT3 injector bundled so the port works without
 /// downloading the legacy 32-bit public release.
+#[cfg(not(windows))]
 const BUNDLED_INJECTOR_64: &[u8] =
     include_bytes!("../vendor/freebooter/lib64/libfreebooter_injector.so");
 
+#[cfg(windows)]
+const BUNDLED_WIN_LOADER: &[u8] = include_bytes!("../vendor/freebooter/win64/hid.dll");
+#[cfg(windows)]
+const BUNDLED_WIN_CORE: &[u8] = include_bytes!("../vendor/freebooter/win64/vigilante_core.dll");
+#[cfg(windows)]
+const BUNDLED_WIN_EOS: &[u8] = include_bytes!("../vendor/freebooter/win64/vigilante_eos.dll");
+#[cfg(windows)]
+const WINDOWS_VERSION: &str = "vigilante-2026.12.21-windows-x64";
+#[cfg(windows)]
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
 pub fn config_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("steam-freebooter");
+    if let Ok(dir) = std::env::var("FREEBOOTER_CONFIG_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
         }
     }
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config/steam-freebooter")
+    #[cfg(windows)]
+    {
+        return dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("steam-freebooter");
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("steam-freebooter");
+            }
+        }
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".config/steam-freebooter")
+    }
 }
 
 pub fn data_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".local/share/steam-freebooter")
+    if let Ok(dir) = std::env::var("FREEBOOTER_DATA_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    #[cfg(windows)]
+    {
+        return dirs::data_local_dir()
+            .or_else(dirs::data_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("steam-freebooter");
+    }
+    #[cfg(not(windows))]
+    {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".local/share/steam-freebooter")
+    }
 }
 
 pub fn lua_dir() -> PathBuf {
@@ -59,26 +101,88 @@ pub fn config_path() -> PathBuf {
 }
 
 pub fn log_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".steam-freebooter.log")
+    #[cfg(windows)]
+    {
+        return data_dir().join("logs").join("events.jsonl");
+    }
+    #[cfg(not(windows))]
+    {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".steam-freebooter.log")
+    }
 }
 
 pub fn lib64_injector_path() -> PathBuf {
-    data_dir().join("lib64/libfreebooter_injector.so")
+    #[cfg(windows)]
+    {
+        return steam::detect_steam_path()
+            .unwrap_or_else(data_dir)
+            .join("vigilante_core.dll");
+    }
+    #[cfg(not(windows))]
+    {
+        data_dir().join("lib64/libfreebooter_injector.so")
+    }
 }
 
 pub fn lib32_injector_path() -> PathBuf {
-    data_dir().join("lib32/libfreebooter_injector.so")
+    #[cfg(windows)]
+    {
+        return steam::detect_steam_path()
+            .unwrap_or_else(data_dir)
+            .join("vigilante_eos.dll");
+    }
+    #[cfg(not(windows))]
+    {
+        data_dir().join("lib32/libfreebooter_injector.so")
+    }
+}
+
+#[cfg(windows)]
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[cfg(windows)]
+fn is_our_loader(path: &Path) -> bool {
+    fs::read(path)
+        .map(|bytes| contains_bytes(&bytes, b"FreebooterLoaderVersion"))
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn windows_steam_root() -> Option<PathBuf> {
+    steam::detect_steam_path()
+}
+
+#[cfg(windows)]
+fn windows_runtime_installed() -> bool {
+    let Some(root) = windows_steam_root() else {
+        return false;
+    };
+    let loader = root.join("hid.dll");
+    config_dir().join(VERSION_MARKER).exists()
+        && loader.is_file()
+        && is_our_loader(&loader)
+        && root.join("vigilante_core.dll").is_file()
 }
 
 pub fn managed_runtime_present() -> bool {
-    config_dir().join(VERSION_MARKER).exists() && lib64_injector_path().is_file()
+    #[cfg(windows)]
+    {
+        return windows_runtime_installed();
+    }
+    #[cfg(not(windows))]
+    {
+        config_dir().join(VERSION_MARKER).exists() && lib64_injector_path().is_file()
+    }
 }
 
 /// External/source-tree steam-freebooter build. A LuaTools-managed bundled
 /// runtime carries `.luatools-version` and is not treated as an external dev
 /// build, so it can be updated or uninstalled from the app.
+#[cfg(not(windows))]
 fn legacy_generated_launcher_present() -> bool {
     let data = data_dir();
     let launcher = data.join(DEV_LAUNCHER);
@@ -91,28 +195,49 @@ fn legacy_generated_launcher_present() -> bool {
 }
 
 pub fn dev_layout_present() -> bool {
-    if managed_runtime_present() || legacy_generated_launcher_present() {
+    #[cfg(windows)]
+    {
         return false;
     }
-    let data = data_dir();
-    data.join(DEV_LAUNCHER).exists()
-        || data.join("lib32/libfreebooter_injector.so").exists()
-        || data.join("lib64/libfreebooter_injector.so").exists()
+    #[cfg(not(windows))]
+    {
+        if managed_runtime_present() || legacy_generated_launcher_present() {
+            return false;
+        }
+        let data = data_dir();
+        data.join(DEV_LAUNCHER).exists()
+            || data.join("lib32/libfreebooter_injector.so").exists()
+            || data.join("lib64/libfreebooter_injector.so").exists()
+    }
 }
 
 pub fn public_layout_present() -> bool {
-    let data = data_dir();
-    data.join("lib32/sf-injector.so").exists() || data.join(PUBLIC_LAUNCHER).exists()
+    #[cfg(windows)]
+    {
+        return false;
+    }
+    #[cfg(not(windows))]
+    {
+        let data = data_dir();
+        data.join("lib32/sf-injector.so").exists() || data.join(PUBLIC_LAUNCHER).exists()
+    }
 }
 
 /// True when an actual injector/launcher layout is present. A leftover
 /// `config.yaml` or `lua/` folder alone is not enough to treat steam-freebooter
 /// as actively installed.
 pub fn installed() -> bool {
-    dev_layout_present()
-        || managed_runtime_present()
-        || public_layout_present()
-        || launcher_path().is_some()
+    #[cfg(windows)]
+    {
+        return windows_runtime_installed();
+    }
+    #[cfg(not(windows))]
+    {
+        dev_layout_present()
+            || managed_runtime_present()
+            || public_layout_present()
+            || launcher_path().is_some()
+    }
 }
 
 pub fn installed_version() -> Option<String> {
@@ -125,16 +250,26 @@ pub fn installed_version() -> Option<String> {
 /// Preferred launcher: the user's dev `bin/freebooter-steam`, then public
 /// wrapper script, then legacy public install script name.
 pub fn launcher_path() -> Option<PathBuf> {
-    let data = data_dir();
-    [
-        data.join(DEV_LAUNCHER),
-        data.join(PUBLIC_LAUNCHER),
-        data.join("steam-freebooter-steam"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
+    #[cfg(windows)]
+    {
+        let root = windows_steam_root()?;
+        let exe = root.join("Steam.exe");
+        return exe.is_file().then_some(exe);
+    }
+    #[cfg(not(windows))]
+    {
+        let data = data_dir();
+        [
+            data.join(DEV_LAUNCHER),
+            data.join(PUBLIC_LAUNCHER),
+            data.join("steam-freebooter-steam"),
+        ]
+        .into_iter()
+        .find(|p| p.is_file())
+    }
 }
 
+#[cfg(not(windows))]
 fn public_launcher_path() -> PathBuf {
     data_dir().join(PUBLIC_LAUNCHER)
 }
@@ -165,9 +300,7 @@ pub fn cloud_endpoint() -> String {
             return format!("local: {trimmed}");
         }
     }
-    let local = dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config/steam-freebooter/cloudsave");
+    let local = config_dir().join("cloudsave");
     format!("local: {}", local.display())
 }
 
@@ -244,19 +377,40 @@ pub async fn get_status(gh: &GithubProxy) -> FreebooterStatus {
         Some(rel) => (Some(rel.tag_name.clone()), false),
         None => (None, true),
     };
-    let update_available = installed
+    let update_available = !cfg!(windows)
+        && installed
         && !dev
         && public_layout_present()
         && match (&version, &latest) {
             (Some(v), Some(l)) => v != l,
             _ => false,
         };
+    #[cfg(windows)]
+    let (has_injector_64, has_injector_32) = {
+        let root = windows_steam_root();
+        let core = root
+            .as_ref()
+            .map(|r| r.join("vigilante_core.dll").is_file())
+            .unwrap_or(false);
+        let helper = root
+            .as_ref()
+            .map(|r| {
+                r.join("vigilante_eos.dll").is_file() || r.join("vigilante_core.dll").is_file()
+            })
+            .unwrap_or(false);
+        (core, helper)
+    };
+    #[cfg(not(windows))]
+    let (has_injector_64, has_injector_32) = (
+        lib64_injector_path().is_file(),
+        lib32_injector_path().is_file(),
+    );
     FreebooterStatus {
         installed,
         dev_layout: dev,
         managed: managed_runtime_present(),
-        has_injector_64: lib64_injector_path().is_file(),
-        has_injector_32: lib32_injector_path().is_file(),
+        has_injector_64,
+        has_injector_32,
         version,
         latest,
         update_available,
@@ -266,10 +420,111 @@ pub async fn get_status(gh: &GithubProxy) -> FreebooterStatus {
     }
 }
 
-/// Installs LuaTools' bundled 64-bit SteamRT3 runtime. Refuses to overwrite
-/// an external/dev steam-freebooter build. Old public 32-bit fallback files
-/// are upgraded/replaced so current Steam (steamrt64) is actually injected.
+/// Installs the bundled runtime for the current platform.
 pub async fn install_public(core: &AppCore) -> Result<FreebooterStatus, String> {
+    #[cfg(windows)]
+    {
+        return install_windows(core).await;
+    }
+    #[cfg(not(windows))]
+    {
+        install_linux(core).await
+    }
+}
+
+#[cfg(windows)]
+async fn install_windows(core: &AppCore) -> Result<FreebooterStatus, String> {
+    let root = steam::detect_steam_path().ok_or_else(|| {
+        "Steam installation was not found. Set the Steam folder in Settings.".to_string()
+    })?;
+    let steam_exe = root.join("Steam.exe");
+    if !steam_exe.is_file() && !root.join("steam.exe").is_file() {
+        return Err(format!("Steam.exe was not found in {}", root.display()));
+    }
+    let steam_exe = if steam_exe.is_file() {
+        steam_exe
+    } else {
+        root.join("steam.exe")
+    };
+    if root.join("winmm.dll").is_file() {
+        return Err(
+            "A legacy winmm.dll proxy (such as an old LuaLoader) is present in the Steam folder. Remove it before installing Vigilante Launcher."
+                .into(),
+        );
+    }
+    if root.join("version.dll").is_file() {
+        return Err(
+            "A third-party version.dll proxy is present in the Steam folder. Remove it before installing Vigilante Launcher."
+                .into(),
+        );
+    }
+    let loader = root.join("hid.dll");
+    if loader.exists() && !is_our_loader(&loader) {
+        return Err(
+            "An existing third-party hid.dll is present in the Steam folder. Back it up and remove it before installing Vigilante Launcher."
+                .into(),
+        );
+    }
+    let backup_dir = data_dir().join("backup");
+    let backup = backup_dir.join("hid.dll");
+    if loader.exists() && !backup.exists() {
+        let _ = fs::create_dir_all(&backup_dir);
+        let _ = fs::copy(&loader, &backup);
+    }
+    let core_path = root.join("vigilante_core.dll");
+    let eos_path = root.join("vigilante_eos.dll");
+    paths::atomic_write_bytes(&loader, BUNDLED_WIN_LOADER).map_err(|e| {
+        format!(
+            "Couldn't write {} (run as administrator?): {e}",
+            loader.display()
+        )
+    })?;
+    paths::atomic_write_bytes(&core_path, BUNDLED_WIN_CORE).map_err(|e| {
+        format!(
+            "Couldn't write {} (run as administrator?): {e}",
+            core_path.display()
+        )
+    })?;
+    paths::atomic_write_bytes(&eos_path, BUNDLED_WIN_EOS).map_err(|e| {
+        format!(
+            "Couldn't write {} (run as administrator?): {e}",
+            eos_path.display()
+        )
+    })?;
+
+    let run_key = RUN_KEY;
+    let steam_command = format!("\"{}\" -silent", steam_exe.display());
+    let steam_own_entry = freebooter_core::windows_support::read_string(run_key, "Steam")
+        .map(|value| value.to_ascii_lowercase().contains("steam.exe"))
+        .unwrap_or(false);
+    if steam_own_entry {
+        let _ = freebooter_core::windows_support::delete_value(run_key, "VigilanteLauncher");
+    } else {
+        freebooter_core::windows_support::write_string(
+            run_key,
+            "VigilanteLauncher",
+            &steam_command,
+        )
+        .map_err(|e| format!("Couldn't register Windows autostart: {e}"))?;
+    }
+
+    fs::create_dir_all(lua_dir()).map_err(|e| e.to_string())?;
+    if !config_path().exists() {
+        let _ = fs::write(
+            config_path(),
+            "Entries: []\n\nSettings:\n  disable_family_share_lock: true\n  play_not_owned_games: true\n  log_level: 2\n  extended_logging: false\n",
+        );
+    }
+    let cfg_dir = config_dir();
+    fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
+    let _ = fs::write(cfg_dir.join(VERSION_MARKER), format!("{WINDOWS_VERSION}\n"));
+    let _ = fs::remove_file(data_dir().join("cef-debug-port"));
+    sync_hubcap_key(core.settings.hubcap_api_key().as_deref());
+    Ok(get_status(&core.github).await)
+}
+
+#[cfg(not(windows))]
+async fn install_linux(core: &AppCore) -> Result<FreebooterStatus, String> {
     if dev_layout_present() {
         return Err(
             "An existing steam-freebooter dev build was found; refusing to overwrite it.".into(),
@@ -322,6 +577,7 @@ pub async fn install_public(core: &AppCore) -> Result<FreebooterStatus, String> 
     Ok(get_status(&core.github).await)
 }
 
+#[cfg(not(windows))]
 fn bundled_launcher_script() -> String {
     r#"#!/usr/bin/env bash
 set -euo pipefail
@@ -355,6 +611,7 @@ exec "$steam_bin" "$@"
     .to_string()
 }
 
+#[cfg(not(windows))]
 fn desktop_quote_exec(path: &Path) -> String {
     let raw = path
         .to_string_lossy()
@@ -363,6 +620,7 @@ fn desktop_quote_exec(path: &Path) -> String {
     format!("\"{raw}\"")
 }
 
+#[cfg(not(windows))]
 fn desktop_file_edit_set_exec(path: &Path, exec: &str) -> bool {
     Command::new("desktop-file-edit")
         .arg("--set-key=Exec")
@@ -375,6 +633,7 @@ fn desktop_file_edit_set_exec(path: &Path, exec: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(not(windows))]
 fn desktop_file_validate(path: &Path) -> bool {
     Command::new("desktop-file-validate")
         .arg(path)
@@ -385,6 +644,7 @@ fn desktop_file_validate(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(not(windows))]
 fn install_desktop_file_atomic(
     dir: &Path,
     target_name: &str,
@@ -409,6 +669,7 @@ fn install_desktop_file_atomic(
     }
 }
 
+#[cfg(not(windows))]
 fn effective_desktop_text(home: &Path) -> Option<String> {
     let user = home.join(".local/share/applications/steam.desktop");
     if let Ok(text) = fs::read_to_string(&user) {
@@ -417,6 +678,7 @@ fn effective_desktop_text(home: &Path) -> Option<String> {
     fs::read_to_string("/usr/share/applications/steam.desktop").ok()
 }
 
+#[cfg(not(windows))]
 fn main_exec_line(text: &str) -> Option<String> {
     let mut in_desktop_entry = false;
     for line in text.lines() {
@@ -434,6 +696,7 @@ fn main_exec_line(text: &str) -> Option<String> {
     None
 }
 
+#[cfg(not(windows))]
 fn wrap_steam_desktop(launcher: &Path) {
     let Some(home) = dirs::home_dir() else {
         return;
@@ -482,6 +745,7 @@ fn wrap_steam_desktop(launcher: &Path) {
         .status();
 }
 
+#[cfg(not(windows))]
 fn autostart_dir() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         if !xdg.trim().is_empty() {
@@ -491,6 +755,7 @@ fn autostart_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".config/autostart"))
 }
 
+#[cfg(not(windows))]
 fn install_autostart(launcher: &Path) {
     let Some(dir) = autostart_dir() else {
         return;
@@ -522,6 +787,7 @@ fn install_autostart(launcher: &Path) {
     let _ = install_desktop_file_atomic(&dir, "steam.desktop", &tmp, "luatools");
 }
 
+#[cfg(not(windows))]
 fn cleanup_legacy_cef_files() {
     if let Some(home) = dirs::home_dir() {
         for path in [
@@ -539,6 +805,48 @@ fn cleanup_legacy_cef_files() {
 }
 
 pub fn uninstall_public() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        return uninstall_windows();
+    }
+    #[cfg(not(windows))]
+    {
+        uninstall_linux()
+    }
+}
+
+#[cfg(windows)]
+fn uninstall_windows() -> Result<(), String> {
+    let Some(root) = windows_steam_root() else {
+        return Err("Steam installation was not found.".into());
+    };
+    let loader = root.join("hid.dll");
+    if loader.exists() {
+        if is_our_loader(&loader) {
+            let _ = fs::remove_file(&loader);
+            let backup = data_dir().join("backup").join("hid.dll");
+            if backup.is_file() && is_our_loader(&backup) {
+                let _ = fs::remove_file(&backup);
+            } else if backup.is_file() {
+                let _ = fs::copy(&backup, &loader);
+            }
+        } else {
+            return Err(
+                "The Steam hid.dll is not a Vigilante Launcher loader; refusing to remove it."
+                    .into(),
+            );
+        }
+    }
+    let _ = fs::remove_file(root.join("vigilante_core.dll"));
+    let _ = fs::remove_file(root.join("vigilante_eos.dll"));
+    let _ = freebooter_core::windows_support::delete_value(RUN_KEY, "VigilanteLauncher");
+    let _ = fs::remove_file(config_dir().join(VERSION_MARKER));
+    let _ = fs::remove_file(data_dir().join("cef-debug-port"));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn uninstall_linux() -> Result<(), String> {
     if dev_layout_present() {
         return Err("A steam-freebooter dev build is installed; refusing to remove it.".into());
     }

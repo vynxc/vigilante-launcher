@@ -1925,6 +1925,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.28.0",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "freebooter-eos"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "parking_lot",
+ "retour",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1932,10 +1943,41 @@ name = "freebooter-injector"
 version = "0.1.0"
 dependencies = [
  "freebooter-core",
+ "freebooter-eos",
  "libc",
  "parking_lot",
  "retour",
  "serde_json",
+]
+
+[[package]]
+name = "freebooter-windows-core"
+version = "0.1.0"
+dependencies = [
+ "freebooter-core",
+ "freebooter-eos",
+ "hex",
+ "parking_lot",
+ "reqwest",
+ "retour",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "freebooter-windows-eos"
+version = "0.1.0"
+dependencies = [
+ "freebooter-eos",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "freebooter-windows-loader"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2841,8 +2883,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "371f9bb13f97e3bea2f8b8e5e81232bb74d735153c244ae67f7400e743925b1c"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3800,6 +3840,7 @@ dependencies = [
  "cbc",
  "chrono",
  "dirs 6.0.0",
+ "freebooter-core",
  "futures-util",
  "gpui-kit",
  "hex",
@@ -3822,6 +3863,7 @@ dependencies = [
  "tokio-tungstenite 0.29.0",
  "tokio-util",
  "url",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

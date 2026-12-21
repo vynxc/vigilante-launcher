@@ -23,9 +23,7 @@ use freebooter_core::steamstub;
 use freebooter_core::RuntimeIndex;
 
 mod detour;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-mod eos_native;
-pub mod win64_patterns;
+pub use freebooter_core::win64_patterns;
 
 static INIT_STARTED: AtomicBool = AtomicBool::new(false);
 static CORE_INIT_STARTED: AtomicBool = AtomicBool::new(false);
@@ -202,7 +200,7 @@ extern "C" fn preload_init() {
         {
             clear_process_ld_preload();
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-            eos_native::start();
+            freebooter_eos::start();
         }
         return;
     }

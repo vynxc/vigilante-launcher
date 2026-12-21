@@ -93,25 +93,32 @@ pub fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// Write a private file readable only by the current user (auth tokens).
 pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all().ok();
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = PathBuf::from(format!("{}.tmp", path.display()));
+        {
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all().ok();
+        }
+        fs::rename(&tmp, path)?;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        Ok(())
     }
-    fs::rename(&tmp, path)?;
-    use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        atomic_write_bytes(path, bytes)
+    }
 }
 
 /// Remove files under the shared download staging folder older than 24h.

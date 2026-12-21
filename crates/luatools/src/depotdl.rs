@@ -6,7 +6,10 @@
 //! SteamAutoCracks/DepotDownloaderMod) and installed next to the app.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::ffi::CString;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -93,18 +96,22 @@ fn dotnet_available() -> bool {
 pub fn find_tool() -> Option<DepotTool> {
     for dir in tool_dir_candidates() {
         let dll = dir.join("DepotDownloaderMod.dll");
-        let exe = dir.join("DepotDownloaderMod");
-        if dll.exists() && dotnet_available() {
-            return Some(DepotTool {
-                program: PathBuf::from("dotnet"),
-                prefix_args: vec![dll.to_string_lossy().to_string()],
-                dir,
-            });
-        }
+        let exe = if cfg!(windows) {
+            dir.join("DepotDownloaderMod.exe")
+        } else {
+            dir.join("DepotDownloaderMod")
+        };
         if exe.exists() {
             return Some(DepotTool {
                 program: exe,
                 prefix_args: Vec::new(),
+                dir,
+            });
+        }
+        if dll.exists() && dotnet_available() {
+            return Some(DepotTool {
+                program: PathBuf::from("dotnet"),
+                prefix_args: vec![dll.to_string_lossy().to_string()],
                 dir,
             });
         }
@@ -333,14 +340,30 @@ pub fn free_space_for(path: &Path) -> Option<u64> {
             return None;
         }
     }
-    let c = CString::new(probe.to_string_lossy().as_bytes()).ok()?;
-    unsafe {
-        let mut stat: libc::statvfs = std::mem::zeroed();
-        if libc::statvfs(c.as_ptr(), &mut stat) == 0 {
-            Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
-        } else {
-            None
+    #[cfg(unix)]
+    {
+        let c = CString::new(probe.to_string_lossy().as_bytes()).ok()?;
+        unsafe {
+            let mut stat: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c.as_ptr(), &mut stat) == 0 {
+                Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+            } else {
+                None
+            }
         }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut wide: Vec<u16> = probe.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut free = 0u64;
+        let mut total = 0u64;
+        let mut total_free = 0u64;
+        let ok =
+            unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut total_free) };
+        let _ = (total, total_free);
+        (ok != 0).then_some(free)
     }
 }
 

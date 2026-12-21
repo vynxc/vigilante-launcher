@@ -1,0 +1,24 @@
+[package]
+name = "freebooter-windows-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Vigilante Launcher Windows steamclient64 hook core"
+
+[lib]
+name = "vigilante_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+freebooter-core = { path = "../.." }
+freebooter-eos = { path = "../freebooter-eos" }
+hex = "0.4"
+parking_lot = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+retour.workspace = true
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Environment", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading"] }

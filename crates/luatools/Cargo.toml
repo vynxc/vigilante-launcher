@@ -21,6 +21,7 @@ base64 = "0.22.1"
 cbc = { version = "0.1.2", features = ["alloc"] }
 chrono = { version = "0.4.44", features = ["serde"] }
 dirs = "6.0.0"
+freebooter-core = { path = "../.." }
 gpui-kit = "=0.7.1"
 futures-util = "0.3.32"
 hex = "0.4.3"
@@ -45,3 +46,6 @@ tokio-util = "0.7"
 url = "2.5.8"
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
