@@ -330,7 +330,7 @@ impl AppView {
                     .text_size(px(14.))
                     .font_weight(theme::W_600)
                     .text_color(theme::text_primary())
-                    .child("Steam Library"),
+                    .child("Vigilante Launcher"),
             )
             .child(search_box)
             .child(
@@ -524,7 +524,7 @@ pub fn run(startup_url: Option<String>) -> Result<(), String> {
                 focus: true,
                 show: true,
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Steam Library".into()),
+                    title: Some("Vigilante Launcher".into()),
                     ..Default::default()
                 }),
                 app_id: Some("luatools".into()),
@@ -533,7 +533,7 @@ pub fn run(startup_url: Option<String>) -> Result<(), String> {
                 ..Default::default()
             };
             let opened = gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title("Steam Library");
+                window.set_window_title("Vigilante Launcher");
                 cx.new(|cx| {
                     let mut view = AppView::new(controller, cx);
                     view.hubcap_modal_open = debug_hubcap;

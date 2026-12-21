@@ -262,10 +262,18 @@ impl AppView {
         let drm_installed = freebooter::installed();
         let weak = cx.entity().downgrade();
 
-        let description = overview
+        let short_description = overview
             .as_ref()
             .and_then(|o| o.short_description.clone())
             .unwrap_or_default();
+        let description = if expanded {
+            overview
+                .as_ref()
+                .and_then(|o| o.detailed_description.clone())
+                .unwrap_or_else(|| short_description.clone())
+        } else {
+            short_description.clone()
+        };
         let truncated = if expanded || description.chars().count() <= 170 {
             description.clone()
         } else {
@@ -396,6 +404,17 @@ impl AppView {
             .child(stat_item("Genre", genres))
             .child(stat_item("Metacritic", metacritic))
             .child(stat_item("On Linux", on_linux));
+        if let Some(recs) = overview.as_ref().and_then(|o| o.recommendations) {
+            stats_strip = stats_strip.child(stat_item("Recommendations", format!("{recs}")));
+        }
+        if let Some(price) = overview.as_ref().and_then(|o| o.price.clone()) {
+            let label = overview
+                .as_ref()
+                .and_then(|o| o.discount_percent)
+                .map(|d| format!("{price} (-{d}%)"))
+                .unwrap_or(price);
+            stats_strip = stats_strip.child(stat_item("Price", label));
+        }
 
         let description_el = if description.trim().is_empty() {
             div()
@@ -413,7 +432,7 @@ impl AppView {
                         .text_color(theme::body_text())
                         .child(truncated),
                 )
-                .when(!expanded && description.chars().count() > 170, |d| {
+                .when(!expanded && short_description.chars().count() > 170, |d| {
                     d.child(
                         settings_link(
                             "overview-more",
@@ -428,7 +447,7 @@ impl AppView {
                         .px(px(0.)),
                     )
                 })
-                .when(expanded && description.chars().count() > 170, |d| {
+                .when(expanded, |d| {
                     d.child(
                         settings_link(
                             "overview-less",
@@ -443,6 +462,62 @@ impl AppView {
                         .px(px(0.)),
                     )
                 })
+                .when_some(
+                    overview.as_ref().and_then(|o| {
+                        let publishers = o.publishers.join(", ");
+                        (!publishers.is_empty()).then(|| format!("Publishers: {publishers}"))
+                    }),
+                    |d, text| {
+                        d.child(
+                            div()
+                                .pt(px(6.))
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(text),
+                        )
+                    },
+                )
+                .when_some(
+                    overview.as_ref().and_then(|o| {
+                        let cats: Vec<_> = o.categories.iter().take(5).cloned().collect();
+                        (!cats.is_empty()).then(|| cats.join(" · "))
+                    }),
+                    |d, text| {
+                        d.child(
+                            div()
+                                .pt(px(4.))
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(text),
+                        )
+                    },
+                )
+                .when_some(
+                    overview
+                        .as_ref()
+                        .and_then(|o| o.supported_languages.clone()),
+                    |d, text| {
+                        d.child(
+                            div()
+                                .pt(px(4.))
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(format!("Languages: {text}")),
+                        )
+                    },
+                )
+                .when_some(
+                    overview.as_ref().and_then(|o| o.website.clone()),
+                    |d, url| {
+                        d.child(div().pt(px(6.)).child(
+                            button_sm("overview-website", ButtonKind::Ghost, "Website").on_click(
+                                cx.listener(move |this, _, _, _| {
+                                    this.controller.open_url(&url);
+                                }),
+                            ),
+                        ))
+                    },
+                )
         };
 
         // Achievements preview

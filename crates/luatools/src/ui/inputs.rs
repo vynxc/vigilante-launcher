@@ -19,8 +19,10 @@ impl AppView {
         if let Some(existing) = self.inputs.get(key) {
             return existing.clone();
         }
-        let masked =
-            key.contains("hubcap") || key.contains("extra_key") || key.contains("settings_hubcap");
+        let masked = key.contains("hubcap")
+            || key.contains("extra_key")
+            || key.contains("settings_hubcap")
+            || key.contains("github");
         let state = widgets::new_input_with_mask(window, cx, value, placeholder, masked);
         let key_owned = key.to_string();
         cx.subscribe_in(
@@ -156,6 +158,7 @@ impl AppView {
             "tools_stat_search" => self.controller.tools.stat_search = value,
             "settings_steam" => self.controller.settings.steam_override_input = value,
             "settings_hubcap" => self.controller.settings.hubcap_key_input = value,
+            "settings_github" => self.controller.settings.github_token_input = value,
             "settings_extra_id" => self.controller.settings.extra_id = value,
             "settings_extra_name" => self.controller.settings.extra_name = value,
             "settings_extra_url" => self.controller.settings.extra_url = value,
@@ -171,6 +174,7 @@ impl AppView {
             "sign_in_code" => self.controller.submit_code(),
             "settings_steam" => self.controller.save_steam_override(),
             "settings_hubcap" => self.controller.validate_hubcap_key(),
+            "settings_github" => self.controller.validate_github_token(),
             "tools_hours" => self.controller.save_playtime_hours(),
             _ => {}
         }

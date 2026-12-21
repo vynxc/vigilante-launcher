@@ -353,9 +353,17 @@ pub struct SteamAppInfo {
 #[derive(Debug, Clone, Default)]
 pub struct AppOverview {
     pub short_description: Option<String>,
+    pub detailed_description: Option<String>,
     pub developers: Vec<String>,
     pub publishers: Vec<String>,
     pub genres: Vec<String>,
+    pub categories: Vec<String>,
+    pub website: Option<String>,
+    pub supported_languages: Option<String>,
+    pub price: Option<String>,
+    pub discount_percent: Option<i32>,
+    pub recommendations: Option<i64>,
+    pub screenshots: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -568,6 +576,8 @@ pub struct AppSettings {
     pub language: Option<String>,
     #[serde(rename = "HubcapApiKey", default)]
     pub hubcap_api_key: Option<String>,
+    #[serde(rename = "GitHubToken", default)]
+    pub github_token: Option<String>,
     #[serde(rename = "StartWithWindows", default)]
     pub start_with_windows: Option<bool>,
     #[serde(rename = "MinimizeToTray", default)]

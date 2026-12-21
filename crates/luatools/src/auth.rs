@@ -471,12 +471,12 @@ pub fn result_page(ok: bool, error: Option<&str>) -> String {
     let color = if ok { "#a78bfa" } else { "#f87171" };
     let title = if ok { "Signed in!" } else { "Sign-in failed" };
     let message = if ok {
-        "You can close this tab and return to LuaTools.".to_string()
+        "You can close this tab and return to Vigilante Launcher.".to_string()
     } else {
         html_escape(error.unwrap_or("Please try again from the app."))
     };
     format!(
-        "<!doctype html>\r\n<html><head><meta charset=\"utf-8\"><title>LuaTools</title>\r\n<style>\r\n  body {{ background:#0b0b12; color:#e5e7eb; font-family:'Segoe UI',sans-serif;\r\n         display:flex; align-items:center; justify-content:center; height:100vh; margin:0; }}\r\n  .card {{ text-align:center; padding:2.5rem 3rem; background:#14141c;\r\n          border:1px solid rgba(255,255,255,.08); border-radius:14px; }}\r\n  h1 {{ font-size:1.3rem; margin:0 0 .5rem; color:{color}; }}\r\n  p {{ color:#9ca3af; font-size:.95rem; margin:0; }}\r\n</style></head>\r\n<body><div class=\"card\">\r\n  <h1>{title}</h1>\r\n  <p>{message}</p>\r\n</div></body></html>"
+        "<!doctype html>\r\n<html><head><meta charset=\"utf-8\"><title>Vigilante Launcher</title>\r\n<style>\r\n  body {{ background:#0b0b12; color:#e5e7eb; font-family:'Segoe UI',sans-serif;\r\n         display:flex; align-items:center; justify-content:center; height:100vh; margin:0; }}\r\n  .card {{ text-align:center; padding:2.5rem 3rem; background:#14141c;\r\n          border:1px solid rgba(255,255,255,.08); border-radius:14px; }}\r\n  h1 {{ font-size:1.3rem; margin:0 0 .5rem; color:{color}; }}\r\n  p {{ color:#9ca3af; font-size:.95rem; margin:0; }}\r\n</style></head>\r\n<body><div class=\"card\">\r\n  <h1>{title}</h1>\r\n  <p>{message}</p>\r\n</div></body></html>"
     )
 }
 

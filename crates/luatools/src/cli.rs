@@ -50,6 +50,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         "stats" => cmd_stats(&core, &args[2..]),
         "stats-set" => cmd_stats_set(&core, &args[2..]),
         "ach-set" => cmd_ach_set(&core, &args[2..]),
+        "github" => cmd_github(&core, &args[2..]).await,
         "update-check" => cmd_update_check(&core).await,
         other => Err(format!("Unknown command: {other}. Try `luatools help`.")),
     };
@@ -64,7 +65,7 @@ pub async fn run(args: Vec<String>) -> i32 {
 
 fn print_help() {
     println!(
-        "LuaTools {} (Linux-native port)\n\
+        "Vigilante Launcher {} (Linux / Windows)\n\
 \n\
 Usage:\n\
   luatools                         Launch the GUI\n\
@@ -85,7 +86,8 @@ Usage:\n\
   luatools stats <appid>           Show achievements/stats schema summary\n\
   luatools stats-set <appid> <api_name> <value>\n\
   luatools ach-set <appid> <api_name> <true|false>\n\
-  luatools update-check            Check GitHub for a newer LuaTools release\n",
+  luatools github status|token <token>|device|clear  GitHub API authentication\n\
+  luatools update-check            Check GitHub for a newer Vigilante Launcher release\n",
         config::APP_VERSION
     );
 }
@@ -789,6 +791,71 @@ async fn cmd_fixes(core: &AppCore, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+async fn cmd_github(core: &AppCore, args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("status");
+    let http = crate::net::client_with_defaults(std::time::Duration::from_secs(15));
+    match sub {
+        "status" => match crate::github_auth::resolve_token(Some(&core.settings)) {
+            Some((token, source)) => {
+                println!("source: {source}");
+                println!("token: {}", crate::github_auth::mask_token(&token));
+                match crate::github_auth::validate_token(&http, &token).await {
+                    Ok(id) => println!("connected_as: @{}", id.login),
+                    Err(err) => println!("validation: {err}"),
+                }
+            }
+            None => println!(
+                "not configured (set GITHUB_TOKEN/GH_TOKEN, save a token, or install gh CLI)"
+            ),
+        },
+        "token" => {
+            let token = args.get(1).ok_or("usage: luatools github token <token>")?;
+            let id = crate::github_auth::validate_token(&http, token).await?;
+            core.settings.set_github_token(Some(token.clone()));
+            println!("Connected as @{} (token saved)", id.login);
+        }
+        "clear" => {
+            core.settings.set_github_token(None);
+            println!("Saved GitHub token cleared.");
+        }
+        "device" => {
+            let client_id = crate::github_auth::device_client_id().ok_or(
+                "Set VIGILANTE_GITHUB_CLIENT_ID to a GitHub OAuth App client ID with Device Flow enabled.",
+            )?;
+            let code = crate::github_auth::request_device_code(&http, &client_id).await?;
+            println!(
+                "Open {} and enter code: {}",
+                code.verification_uri, code.user_code
+            );
+            let _ = open::that_detached(&code.verification_uri);
+            let interval = code.interval.max(1);
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(code.expires_in);
+            loop {
+                if std::time::Instant::now() >= deadline {
+                    return Err("GitHub device authorization expired.".into());
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+                if let Some(token) =
+                    crate::github_auth::poll_device_token(&http, &client_id, &code.device_code)
+                        .await?
+                {
+                    let id = crate::github_auth::validate_token(&http, &token).await?;
+                    core.settings.set_github_token(Some(token));
+                    println!("Connected as @{} (token saved)", id.login);
+                    break;
+                }
+            }
+        }
+        other => {
+            return Err(format!(
+                "Unknown github command: {other} (try status, token, device, clear)"
+            ))
+        }
+    }
+    Ok(())
+}
+
 async fn cmd_update_check(core: &AppCore) -> Result<(), String> {
     let mut latest: Option<crate::models::GithubRelease> = None;
     for repo in config::GITHUB_RELEASES_REPOS {
@@ -812,7 +879,7 @@ async fn cmd_update_check(core: &AppCore) -> Result<(), String> {
             println!("current: {}", config::APP_VERSION);
             println!("latest:  {}", rel.tag_name);
         }
-        None => return Err("Could not reach GitHub.".into()),
+        None => return Err("No release published yet, or GitHub could not be reached.".into()),
     }
     Ok(())
 }

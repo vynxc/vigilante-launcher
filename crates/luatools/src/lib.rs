@@ -11,6 +11,7 @@ pub mod downloads;
 pub mod fixes;
 pub mod freebooter;
 pub mod gamestats;
+pub mod github_auth;
 pub mod http_util;
 pub mod installer;
 pub mod lua;

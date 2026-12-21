@@ -190,7 +190,7 @@ impl Controller {
                 app.auth = snapshot;
                 app.usage = usage;
                 app.supporter = supporter;
-                app.toast("LuaTools", "Connection refreshed.", false);
+                app.toast("LuaTools source", "Connection refreshed.", false);
             })
         });
     }
@@ -730,6 +730,40 @@ impl Controller {
         });
     }
 
+    pub fn validate_github_token(&mut self) {
+        let token = self.settings.github_token_input.trim().to_string();
+        self.settings.github_error = None;
+        self.settings.github_status = Some("Checking token…".into());
+        if token.is_empty() {
+            self.settings.github_status = None;
+            self.settings.github_error = Some("Paste a GitHub token first.".into());
+            return;
+        }
+        self.spawn(async move {
+            let http = crate::net::client_with_defaults(std::time::Duration::from_secs(15));
+            let result = crate::github_auth::validate_token(&http, &token).await;
+            Box::new(move |app: &mut Controller| match result {
+                Ok(id) => {
+                    app.core.settings.set_github_token(Some(token));
+                    app.settings.github_token_input.clear();
+                    app.settings.github_status = Some(format!("Connected as @{}", id.login));
+                    app.settings.github_error = None;
+                }
+                Err(err) => {
+                    app.settings.github_status = None;
+                    app.settings.github_error = Some(err);
+                }
+            })
+        });
+    }
+
+    pub fn clear_github_token(&mut self) {
+        self.settings.github_token_input.clear();
+        self.core.settings.set_github_token(None);
+        self.settings.github_status = crate::github_auth::auth_status(Some(&self.core.settings));
+        self.settings.github_error = None;
+    }
+
     pub fn clear_hubcap_key(&mut self) {
         self.settings.hubcap_key_input.clear();
         self.core.settings.set_hubcap_api_key(None);
@@ -833,7 +867,7 @@ impl Controller {
                 app.settings.about_latest = latest.clone();
                 app.settings.update_status = Some(match latest {
                     Some(tag) => format!("Latest GitHub release: {tag}"),
-                    None => "Couldn't reach GitHub. Check your connection and try again.".into(),
+                    None => "No release published yet, or GitHub could not be reached.".into(),
                 });
             })
         });
@@ -1037,7 +1071,7 @@ impl Controller {
                 if steam::is_steam_running() {
                     self.confirm = Some(ConfirmDialog {
                         title: "Save achievements and stats?".into(),
-                        body: "Steam is running. LuaTools will close Steam, write the changes to its files, and restart Steam.".into(),
+                        body: "Steam is running. Vigilante Launcher will close Steam, write the changes to its files, and restart Steam.".into(),
                         confirm_label: "Close Steam & continue".into(),
                         action: ConfirmAction::SaveStats { app_id, edit: edits },
                     });
@@ -1179,7 +1213,7 @@ impl Controller {
     pub fn tools_remove_steamstub_confirm(&mut self, app_id: i64, game_name: String) {
         self.confirm = Some(ConfirmDialog {
             title: "Remove SteamStub DRM?".into(),
-            body: "LuaTools will scan every .exe under the game folder and unwrap SteamStub v3 protected binaries. Originals are backed up as *.steamstub-backup. Close the game before continuing.".into(),
+            body: "Vigilante Launcher will scan every .exe under the game folder and unwrap SteamStub v3 protected binaries. Originals are backed up as *.steamstub-backup. Close the game before continuing.".into(),
             confirm_label: "Remove DRM".into(),
             action: ConfirmAction::RemoveSteamStub { app_id, game_name },
         });

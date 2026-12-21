@@ -771,7 +771,7 @@ impl AppView {
             let source = active_variant
                 .as_ref()
                 .and_then(|v| v.source.clone())
-                .unwrap_or_else(|| "LuaTools".into());
+                .unwrap_or_else(|| "Vigilante Launcher".into());
             let header_image: AnyElement = match header_img {
                 Some(img_src) => img(ImageSource::Render(img_src))
                     .size_full()

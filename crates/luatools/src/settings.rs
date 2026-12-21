@@ -65,7 +65,7 @@ impl SettingsService {
     }
 
     fn save_locked(&self, s: &AppSettings) {
-        const KEYS: [&str; 15] = [
+        const KEYS: [&str; 16] = [
             "SteamPathOverride",
             "SelectedMode",
             "AutoUpdateApps",
@@ -75,6 +75,7 @@ impl SettingsService {
             "BuildsPageSize",
             "Language",
             "HubcapApiKey",
+            "GitHubToken",
             "StartWithWindows",
             "MinimizeToTray",
             "FastFetch",
@@ -131,7 +132,7 @@ impl SettingsService {
     }
 
     pub fn donate_keys(&self) -> bool {
-        self.snapshot().donate_keys.unwrap_or(true)
+        self.snapshot().donate_keys.unwrap_or(false)
     }
     pub fn set_donate_keys(&self, value: bool) {
         self.mutate(|s| s.donate_keys = Some(value));
@@ -174,6 +175,19 @@ impl SettingsService {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         self.mutate(|s| s.hubcap_api_key = v);
+    }
+
+    pub fn github_token(&self) -> Option<String> {
+        self.snapshot()
+            .github_token
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+    pub fn set_github_token(&self, value: Option<String>) {
+        let v = value
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.mutate(|s| s.github_token = v);
     }
 
     pub fn minimize_to_tray(&self) -> bool {

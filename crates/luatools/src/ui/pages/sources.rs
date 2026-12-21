@@ -238,7 +238,9 @@ impl AppView {
                     .text_size(px(12.))
                     .line_height(px(18.))
                     .text_color(theme::text_muted())
-                    .child("steam-freebooter is the native Linux loader used by Steam Library."),
+                    .child(
+                        "steam-freebooter is the native Linux loader used by Vigilante Launcher.",
+                    ),
             )
             .child(
                 div()

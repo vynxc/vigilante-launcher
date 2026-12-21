@@ -37,12 +37,16 @@ fn static_toggle(on: bool) -> Div {
 }
 
 impl AppView {
-    pub fn page_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn page_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let auto_update = self.controller.core.settings.auto_update_apps();
         let tint = self.controller.core.settings.window_tint();
         let donate = self.controller.core.settings.donate_keys();
         let fast_fetch = self.controller.core.settings.fast_fetch();
         let dns = self.controller.core.settings.dns_mode();
+        let github_input_value = self.controller.settings.github_token_input.clone();
+        let github_status = self.controller.settings.github_status.clone();
+        let github_error = self.controller.settings.github_error.clone();
+        let github_saved = self.controller.core.settings.github_token().is_some();
         let update_status = self.controller.settings.update_status.clone();
         let cache_bytes = self.controller.cache_size_bytes();
         let cache_loc = self.controller.cache_location();
@@ -74,6 +78,14 @@ impl AppView {
             }
             menu
         });
+
+        let github_input = self.bound_input(
+            "settings_github",
+            &github_input_value,
+            "Paste a GitHub token (ghp_… or github_pat_…)",
+            window,
+            cx,
+        );
 
         let session = std::env::var("XDG_SESSION_TYPE")
             .ok()
@@ -258,7 +270,75 @@ impl AppView {
                             .text_size(px(12.))
                             .line_height(px(18.))
                             .text_color(theme::text_muted())
-                            .child("If your provider blocks lua.tools, the app can look up addresses through Cloudflare (1.1.1.1) instead of your system resolver. Automatic only switches after your normal DNS fails."),
+                            .child("If your DNS provider blocks a source or GitHub, the app can look up addresses through Cloudflare (1.1.1.1) instead of your system resolver. Automatic only switches after your normal DNS fails."),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt(px(36.))
+                    .child(section_title("GitHub"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(theme::line_hsla())
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(theme::text_primary())
+                                    .child("GitHub API token"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(theme::text_muted())
+                                    .child("Optional. Used only for api.github.com requests (release checks, releases and private repositories). Raises the limit from 60 to 5,000 requests/hour. GITHUB_TOKEN / GH_TOKEN and the gh CLI are also supported."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().flex_1().min_w_0().child(github_input))
+                                    .child(
+                                        button_sm("settings-github-save", ButtonKind::Outline, "Save")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.controller.validate_github_token();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(github_saved, |d| {
+                                        d.child(
+                                            button_sm("settings-github-clear", ButtonKind::Danger, "Clear")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.controller.clear_github_token();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        button_sm("settings-github-get", ButtonKind::Ghost, "Get token")
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.controller.open_url(crate::config::GITHUB_TOKEN_URL);
+                                            })),
+                                    ),
+                            )
+                            .when_some(github_status, |d, s| {
+                                d.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme::success())
+                                        .child(s),
+                                )
+                            })
+                            .when_some(github_error, |d, e| d.child(error_banner(e))),
                     ),
             )
             .child(
@@ -290,7 +370,7 @@ impl AppView {
                                             .line_height(px(20.))
                                             .text_color(theme::text_primary())
                                             .child(format!(
-                                                "Steam Library {}",
+                                                "Vigilante Launcher {}",
                                                 crate::config::APP_VERSION
                                             )),
                                     )
@@ -335,22 +415,28 @@ impl AppView {
                             .gap(px(4.))
                             .pt(px(8.))
                             .child(
-                                button_sm("about-luatools", ButtonKind::Ghost, "lua.tools")
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.controller.open_url("https://lua.tools/");
-                                    })),
-                            )
-                            .child(
-                                button_sm("about-discord", ButtonKind::Ghost, "Discord")
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.controller.open_url("https://discord.gg/luatools");
-                                    })),
-                            )
-                            .child(
-                                button_sm("about-github", ButtonKind::Ghost, "Source")
+                                button_sm("about-github", ButtonKind::Ghost, "Repository")
                                     .on_click(cx.listener(|this, _, _, _| {
                                         this.controller
-                                            .open_url("https://github.com/madoiscool/LuaTools");
+                                            .open_url(crate::config::GITHUB_REPO_URL);
+                                    })),
+                            )
+                            .child(
+                                button_sm("about-issues", ButtonKind::Ghost, "Issues")
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        this.controller.open_url(&format!(
+                                            "{}/issues",
+                                            crate::config::GITHUB_REPO_URL
+                                        ));
+                                    })),
+                            )
+                            .child(
+                                button_sm("about-releases", ButtonKind::Ghost, "Releases")
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        this.controller.open_url(&format!(
+                                            "{}/releases",
+                                            crate::config::GITHUB_REPO_URL
+                                        ));
                                     })),
                             ),
                     ),

@@ -620,6 +620,7 @@ impl Default for HubcapService {
 #[derive(Clone)]
 pub struct GithubProxy {
     http: reqwest::Client,
+    settings: Option<SettingsService>,
 }
 
 impl GithubProxy {
@@ -628,7 +629,38 @@ impl GithubProxy {
     }
 
     pub fn with_client(http: reqwest::Client) -> Self {
-        Self { http }
+        Self {
+            http,
+            settings: None,
+        }
+    }
+
+    pub fn with_settings(http: reqwest::Client, settings: SettingsService) -> Self {
+        Self {
+            http,
+            settings: Some(settings),
+        }
+    }
+
+    fn github_token(&self) -> Option<String> {
+        crate::github_auth::resolve_token(self.settings.as_ref()).map(|(token, _)| token)
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        candidate: &str,
+    ) -> reqwest::RequestBuilder {
+        req = req
+            .header("User-Agent", config::USER_AGENT)
+            .header("Accept", "application/vnd.github+json");
+        if candidate.starts_with("https://api.github.com/") {
+            req = req.header("X-GitHub-Api-Version", "2022-11-28");
+            if let Some(token) = self.github_token() {
+                req = req.header("Authorization", format!("Bearer {token}"));
+            }
+        }
+        req
     }
 
     fn is_github(url: &str) -> bool {
@@ -661,10 +693,7 @@ impl GithubProxy {
         let mut last: Option<Response> = None;
         for candidate in Self::candidates(url) {
             match self
-                .http
-                .get(&candidate)
-                .header("User-Agent", "LuaToolsGui")
-                .header("Accept", "application/vnd.github+json")
+                .apply_headers(self.http.get(&candidate), &candidate)
                 .send()
                 .await
             {
@@ -690,9 +719,7 @@ impl GithubProxy {
         let mut last_err = String::from("Could not download from GitHub or any mirror.");
         for candidate in Self::candidates(url) {
             let res = match self
-                .http
-                .get(&candidate)
-                .header("User-Agent", "LuaToolsGui")
+                .apply_headers(self.http.get(&candidate), &candidate)
                 .send()
                 .await
             {
@@ -931,6 +958,12 @@ pub fn analytics_client() -> reqwest::Client {
 }
 
 pub async fn track_app_launch() {
+    if !matches!(
+        std::env::var("VIGILANTE_TELEMETRY").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE")
+    ) {
+        return;
+    }
     let url = format!("{}/api/send", config::UMAMI_HOST);
     let body = json!({
         "type": "event",

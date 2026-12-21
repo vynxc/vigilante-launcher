@@ -25,8 +25,10 @@ every page and the full design/data handoff live in
   anywhere or use **Add files**.
 - **Game page** — Overview, Depots, Achievements, Stats, Launch options and
   Fixes tabs for each installed game:
-  - **Overview** — cover art, description, Play/Store page, playtime/size/
-    genre/Metacritic/Linux metadata, achievements preview and Game settings
+  - **Overview** — cover art, short/detailed description, Play/Store/Website
+    links, playtime/size/genre/Metacritic/Linux metadata, recommendations,
+    price/discount, publishers/categories/languages, achievements preview and
+    Game settings
     (launch arguments, depot preset, recorded playtime editor, install folder,
     App ID, Lua update/show/remove, SteamStub DRM removal).
   - **Depots** — preset choose/save/rename/delete/apply, depot table with
@@ -50,9 +52,10 @@ every page and the full design/data handoff live in
   Windows support) and expanded steam-freebooter loader details
   (install/update/uninstall, paths, live `config.yaml` switches, log level and
   entry flags).
-- **Settings** — keep games updated automatically, window art tint, donate keys,
-  always-on offline details, FastFetch, metadata/media cache size + clear, DNS
-  mode, about/update check and links.
+- **Settings** — keep games updated automatically, window art tint, donate keys
+  (opt-in), always-on offline details, FastFetch, metadata/media cache size +
+  clear, DNS mode, GitHub API token (env / Settings / `gh` CLI / optional Device
+  Flow), about/update check and links to the official repository.
 - **Local cloud saves** — steam-freebooter injector stores saves under
   `~/.config/steam-freebooter/cloudsave/<account>/<appid>/…` with a loopback
   HTTP blob server (no S3/remote cloud; local Steam AutoCloud RPC backend).

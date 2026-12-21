@@ -369,6 +369,9 @@ pub struct FixesState {
 pub struct SettingsState {
     pub steam_override_input: String,
     pub hubcap_key_input: String,
+    pub github_token_input: String,
+    pub github_status: Option<String>,
+    pub github_error: Option<String>,
     pub hubcap_status: Option<String>,
     pub hubcap_error: Option<String>,
     pub update_status: Option<String>,

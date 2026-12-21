@@ -474,11 +474,98 @@ impl SteamAppInfoCache {
                     .collect()
             })
             .unwrap_or_default();
+        let strip_html = |raw: &str| -> String {
+            let mut out = String::new();
+            let mut in_tag = false;
+            for ch in raw.chars() {
+                match ch {
+                    '<' => in_tag = true,
+                    '>' => in_tag = false,
+                    _ if !in_tag => out.push(ch),
+                    _ => {}
+                }
+            }
+            out.replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&nbsp;", " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim()
+                .to_string()
+        };
+        let long_desc = root
+            .get("about_the_game")
+            .or_else(|| root.get("detailed_description"))
+            .and_then(|v| v.as_str())
+            .map(strip_html)
+            .filter(|s| !s.is_empty());
+        let categories = root
+            .get("categories")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|i| i.get("description")?.as_str().map(|s| s.to_string()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let website = root
+            .get("website")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let supported_languages = root
+            .get("supported_languages")
+            .and_then(|v| v.as_str())
+            .map(strip_html)
+            .filter(|s| !s.is_empty());
+        let price = root
+            .get("price_overview")
+            .and_then(|p| p.get("final_formatted"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let discount_percent = root
+            .get("price_overview")
+            .and_then(|p| p.get("discount_percent"))
+            .and_then(|v| v.as_i64())
+            .map(|v| v as i32)
+            .filter(|v| *v > 0);
+        let recommendations = root
+            .get("recommendations")
+            .and_then(|r| r.get("total"))
+            .and_then(|v| v.as_i64());
+        let screenshots = root
+            .get("screenshots")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| {
+                        s.get("path_full")
+                            .or_else(|| s.get("path_thumbnail"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    })
+                    .take(6)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let overview = AppOverview {
             short_description,
+            detailed_description: long_desc,
             developers: read_strings("developers"),
             publishers: read_strings("publishers"),
             genres,
+            categories,
+            website,
+            supported_languages,
+            price,
+            discount_percent,
+            recommendations,
+            screenshots,
         };
         if let Ok(mut m) = self.overview_mem.write() {
             m.insert(appid, overview.clone());
@@ -718,11 +805,8 @@ impl HardwareAppIdService {
         let _guard = self.refreshing.lock().await;
         let urls = [
             config::HARDWARE_APPID_LIST_URL.to_string(),
-            format!(
-                "{}{}",
-                config::GITHUB_API_MIRRORS[0],
-                config::HARDWARE_APPID_LIST_URL
-            ),
+            "https://cdn.jsdelivr.net/gh/jsnli/steamappidlist@master/data/hardware_appid.json"
+                .to_string(),
         ];
         for url in urls {
             let Ok(res) = self.http.get(&url).send().await else {

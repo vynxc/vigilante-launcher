@@ -107,6 +107,24 @@ cp target/x86_64-pc-windows-gnu/release/vigilante_eos.dll crates/luatools/vendor
 cargo build --release --target x86_64-pc-windows-gnu -p luatools
 ```
 
+## Desktop app highlights
+
+- Branding, update checks and About links point to
+  [`vynxc/vigilante-launcher`](https://github.com/vynxc/vigilante-launcher);
+  LuaTools remains an optional connectable manifest source.
+- GitHub authentication supports `VIGILANTE_GITHUB_TOKEN` / `GITHUB_TOKEN` /
+  `GH_TOKEN`, a saved token in Settings (validated against `/user`), and the
+  `gh auth token` CLI fallback. Tokens are sent only to `api.github.com`.
+  `luatools github status|token <token>|device|clear` covers CLI use, including
+  OAuth Device Flow when `VIGILANTE_GITHUB_CLIENT_ID` is configured.
+- Richer Steam appdetails metadata (detailed descriptions, publishers,
+  categories, languages, website, price/discount, recommendations) is cached
+  and shown on the game overview.
+- Release builds use `opt-level = "s"`, thin LTO, single codegen unit,
+  `strip = "symbols"` and `panic = "abort"`; the bundled Linux injector is
+  stripped before embedding. This reduced the Linux release binary to ~40 MB
+  and the Windows release app to ~45 MB.
+
 ## Configuration
 
 `~/.config/steam-freebooter/config.yaml` and `~/.config/steam-freebooter/lua/`

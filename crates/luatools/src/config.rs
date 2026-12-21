@@ -18,20 +18,18 @@ pub const HARDWARE_APPID_LIST_URL: &str =
     "https://raw.githubusercontent.com/jsnli/steamappidlist/master/data/hardware_appid.json";
 pub const MANIFEST_BACKEND_URL: &str = "http://167.235.229.108";
 pub const MANIFEST_BACKEND_USER_AGENT: &str = "secretgoonpoon";
-pub const DONATE_KEYS_USER_AGENT: &str = "discord(dot)gg/luatools";
+pub const DONATE_KEYS_USER_AGENT: &str = "VigilanteLauncher";
 pub const UMAMI_HOST: &str = "https://analytics.lua.tools";
 pub const UMAMI_WEBSITE_ID: &str = "820d782c-a434-424f-9f90-dee83dc6032e";
 pub const UMAMI_HOSTNAME: &str = "desktop.lua.tools";
-pub const GITHUB_RELEASES_REPOS: [&str; 2] = [
-    "https://github.com/madoiscool/LuaTools",
-    "https://github.com/mendy-tools/LuaTools",
-];
-pub const PLUGIN_RELEASES_OWNER: &str = "madoiscool";
-pub const PLUGIN_RELEASES_REPO: &str = "LTSP";
-pub const GITHUB_API_MIRRORS: [&str; 1] = ["https://lua.tools/api/gh/"];
-pub const GITHUB_DOWNLOAD_MIRRORS: [&str; 3] = [
-    "https://ghproxy.net/",
-    "https://ghfast.top/",
-    "https://gh.ddlc.top/",
-];
+pub const GITHUB_OWNER: &str = "vynxc";
+pub const GITHUB_REPO: &str = "vigilante-launcher";
+pub const GITHUB_REPO_URL: &str = "https://github.com/vynxc/vigilante-launcher";
+pub const GITHUB_RELEASES_REPOS: [&str; 1] = [GITHUB_REPO_URL];
+pub const GITHUB_TOKEN_URL: &str = "https://github.com/settings/personal-access-tokens/new";
+pub const GITHUB_CLASSIC_TOKEN_URL: &str = "https://github.com/settings/tokens/new";
+pub const GITHUB_DEVICE_URL: &str = "https://github.com/login/device";
+pub const GITHUB_API_MIRRORS: [&str; 0] = [];
+pub const GITHUB_DOWNLOAD_MIRRORS: [&str; 0] = [];
+pub const USER_AGENT: &str = concat!("VigilanteLauncher/", env!("CARGO_PKG_VERSION"));
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

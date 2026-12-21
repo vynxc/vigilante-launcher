@@ -87,6 +87,7 @@ impl Controller {
         let loader = steam::detect_loader_hint(steam_root.as_deref());
         let initial_lua_fp = core.lua_dir().map(|d| lua_dir_fingerprint(&d)).unwrap_or(0);
         let snapshot = core.settings.snapshot();
+        let github_status = crate::github_auth::auth_status(Some(&core.settings));
         let snapshot_completed = core.cache.onboarding_complete();
         let mut controller = Self {
             core: core.clone(),
@@ -118,6 +119,9 @@ impl Controller {
             settings: SettingsState {
                 steam_override_input: snapshot.steam_path_override.clone().unwrap_or_default(),
                 hubcap_key_input: snapshot.hubcap_api_key.clone().unwrap_or_default(),
+                github_token_input: snapshot.github_token.clone().unwrap_or_default(),
+                github_status,
+                github_error: None,
                 hubcap_status: None,
                 hubcap_error: None,
                 update_status: None,

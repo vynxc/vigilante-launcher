@@ -143,7 +143,7 @@ impl AppView {
                         .into_any_element(),
                 ))
                 .child(row(
-                    "LuaTools",
+                    "LuaTools source",
                     if signed_in {
                         format!("Connected as {display}")
                     } else {
@@ -241,7 +241,7 @@ impl AppView {
             let weak_close = weak.clone();
             out.push(dialog_sheet(
                 "onboarding".into(),
-                "Welcome to Steam Library",
+                "Welcome to Vigilante Launcher",
                 500.,
                 body.into_any_element(),
                 Some(footer.into_any_element()),
@@ -367,7 +367,7 @@ impl AppView {
             let weak_close2 = weak.clone();
             out.push(dialog_sheet(
                 "sign-in".into(),
-                "Connect LuaTools",
+                "Connect LuaTools source",
                 400.,
                 body.into_any_element(),
                 Some(footer.into_any_element()),
@@ -731,7 +731,7 @@ impl AppView {
                         .text_size(px(14.))
                         .line_height(px(22.))
                         .text_color(theme::text_secondary())
-                        .child("Point Steam Library at your Steam installation, or leave blank to auto-detect."),
+                        .child("Point Vigilante Launcher at your Steam installation, or leave blank to auto-detect."),
                 )
                 .child(input_box(&input, false))
                 .when_some(steam_path, |d, p| {

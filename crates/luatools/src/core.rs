@@ -48,10 +48,10 @@ impl AppCore {
             Some(&settings),
             std::time::Duration::from_secs(15),
         ));
-        let github = GithubProxy::with_client(crate::net::build_client(
-            Some(&settings),
-            std::time::Duration::from_secs(300),
-        ));
+        let github = GithubProxy::with_settings(
+            crate::net::build_client(Some(&settings), std::time::Duration::from_secs(300)),
+            settings.clone(),
+        );
         let hubcap = HubcapService::with_client(crate::net::build_client(
             Some(&settings),
             std::time::Duration::from_secs(300),

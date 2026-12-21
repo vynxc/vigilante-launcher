@@ -57,3 +57,10 @@ tempfile = "3"
 
 [patch.crates-io]
 gpui-pre-windows = { path = "crates/vendor/gpui-pre-windows" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
