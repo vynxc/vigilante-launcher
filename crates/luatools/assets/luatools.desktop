@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vigilante Launcher
+GenericName=Steam library manager
+Comment=Native Steam library, depot, launch-fix and source manager
+Exec=luatools %u
+Icon=luatools
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=luatools
+MimeType=x-scheme-handler/luatools;

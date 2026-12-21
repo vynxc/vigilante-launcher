@@ -1,0 +1,22 @@
+set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+
+fmt:
+    cargo fmt --all --check
+
+lint:
+    cargo clippy --all-targets -- -D warnings
+
+test:
+    cargo test --all-targets
+
+build-linux-i686:
+    cargo build --release --target i686-unknown-linux-gnu
+
+check-windows:
+    cargo check --target x86_64-pc-windows-gnu
+    cargo check --target i686-pc-windows-gnu
+
+ci: fmt lint test build-linux-i686 check-windows
+
+act-ci:
+    act pull_request -j ci --container-architecture linux/amd64

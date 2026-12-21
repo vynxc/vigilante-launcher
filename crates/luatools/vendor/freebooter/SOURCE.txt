@@ -1,0 +1,15 @@
+Bundled steam-freebooter injector runtime for LuaTools.
+
+Built from:
+  /mnt/ALPH/code/steam-freebooter-org/freebooter-core
+  (AGPL-3.0-or-later; see repository LICENSE)
+
+Build command:
+  cargo build --release --target x86_64-unknown-linux-gnu -p freebooter-injector
+
+The local 2026-12-20 update adds SteamRT3 64-bit support (Steam launched
+inside pressure-vessel from steamrt64/steam) with live zero-restart hot
+reload: CheckAppOwnership / GetSubscribedApps, BuildDepotDependency depot
+patching + missing-depot injection from appinfo, ReadDepotKeyFromRegistry,
+LoadPackage anonymous-package extension, GetManifestRequestCode provider
+fallback, and SendCallbackToPipe AppLicensesChanged_t refresh.

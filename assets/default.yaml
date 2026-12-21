@@ -1,0 +1,14 @@
+# steam-freebooter v1 config.
+#
+# Keep secrets out of this file. Use FREEBOOTER_HUBCAP_API_KEY or
+# HUBCAP_API_KEY for local Hubcap access.
+
+Entries:
+  - kind: steam
+    id: 2592160
+
+Settings:
+  disable_family_share_lock: true
+  play_not_owned_games: true
+  log_level: 2
+  extended_logging: false

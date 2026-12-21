@@ -1,0 +1,21 @@
+[package]
+name = "steamstub-drm"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+rust-version = "1.78"
+description = "Standalone SteamStub v3 unpacking crate for Steam Freebooter"
+repository = "https://github.com/steam-freebooter/steamstub-drm"
+
+[lib]
+name = "steamstub_drm"
+path = "src/lib.rs"
+
+[dependencies]
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+log = "0.4"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

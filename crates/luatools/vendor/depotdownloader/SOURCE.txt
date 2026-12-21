@@ -1,0 +1,7 @@
+DepotDownloaderMod (Linux x64, framework-dependent .NET 10 build)
+Upstream: https://github.com/SteamAutoCracks/DepotDownloaderMod
+Tag: DepotDownloaderMod_3.4.0.2 (SteamRE DepotDownloader fork with -depotkeys/-manifestfile)
+License: GPL-2.0 (see LICENSE in this directory)
+Local build change: TargetFramework changed from net9.0 to net10.0 so it runs on the
+available .NET 10/11 runtime with RollForward=LatestMajor.
+Requires the .NET 10+ runtime (dotnet) on PATH.

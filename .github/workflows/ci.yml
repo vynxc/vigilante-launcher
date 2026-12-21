@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt,clippy
+          targets: i686-unknown-linux-gnu,x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,i686-pc-windows-gnu
+      - name: Install just
+        run: sudo apt-get update && sudo apt-get install -y just gcc-mingw-w64 gcc-multilib pkg-config
+      - name: Run CI
+        run: just ci

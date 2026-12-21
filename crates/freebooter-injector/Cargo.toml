@@ -1,0 +1,17 @@
+[package]
+name = "freebooter-injector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Linux i686 preload/audit entrypoint for Freebooter core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+freebooter-core = { path = "../.." }
+libc = "0.2"
+retour.workspace = true
+serde_json = "1"
+parking_lot = "0.12"

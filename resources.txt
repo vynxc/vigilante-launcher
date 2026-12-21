@@ -1,0 +1,17 @@
+https://lua.tools/
+
+https://github.com/SPIN0ZAi/SB_manifest_DB/archive/refs/heads/<appid>.zip
+
+https://github.com/OpenSteam001/OpenSteamTool
+https://github.com/OpenSteam001/OpenSteamTool/forks
+https://github.com/huanyuejue/OpenSteamTool
+https://github.com/madoiscool/BetterSteamTools
+https://github.com/steam-freebooter (my private but previously working solution too complex these days)
+
+
+/home/vynxc/code/lua-tools-linux/LuaTools-win-Portable/ does what i want but on windows
+
+
+goal linux native app that is lightweight and does exactly what /home/vynxc/code/lua-tools-linux/LuaTools-win-Portable/ does. even the same auth, just linux native
+
+use rea to start working on luatools to create a linux port.

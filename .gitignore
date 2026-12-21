@@ -1,0 +1,14 @@
+/target/
+.codebase-memory/
+*.steamstub-backup
+*.sf-tmp
+.env
+.env.*
+!.env.example
+
+/target/
+*.AppImage
+*.appimage
+*.log
+*.tmp
+.DS_Store
