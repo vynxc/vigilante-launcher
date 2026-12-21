@@ -25,6 +25,7 @@ use freebooter_core::RuntimeIndex;
 mod detour;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod eos_native;
+pub mod win64_patterns;
 
 static INIT_STARTED: AtomicBool = AtomicBool::new(false);
 static CORE_INIT_STARTED: AtomicBool = AtomicBool::new(false);

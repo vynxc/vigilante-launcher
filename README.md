@@ -62,6 +62,14 @@ injector and copy the resulting `.so` there before building the app.
 - **Self-update resilience**: preload is re-applied on Steam's own
   `steamrt64/steam` re-exec so post-update relaunches stay patched.
 
+## Windows support research
+
+Windows x64 support is researched and implementation-ready: loader design
+(`hid.dll` proxy), current `steamclient64.dll` 11.34.72.15 verified signatures,
+VFT indices, portability checklist, EOS strategy, and phased plan are in
+[`docs/windows-support.md`](docs/windows-support.md) with code constants in
+`crates/freebooter-injector/src/win64_patterns.rs`.
+
 ## Configuration
 
 `~/.config/steam-freebooter/config.yaml` and `~/.config/steam-freebooter/lua/`
