@@ -358,8 +358,17 @@ fn run_lua_watcher(index: &'static RuntimeIndex, lua_dir: PathBuf, steam_dir: Op
     loop {
         std::thread::sleep(Duration::from_millis(750));
         let current = snapshot_lua_files(&lua_dir);
+        let mut retry_paths: Vec<PathBuf> = Vec::new();
         for path in changed_lua_paths(&seen, &current) {
-            match apply_lua_file_change(index, &path, steam_dir.as_deref(), &previous_ids) {
+            let mut applied =
+                apply_lua_file_change(index, &path, steam_dir.as_deref(), &previous_ids);
+            if applied.is_err() && path.exists() {
+                // A writer may still be flushing a non-atomic replacement; give
+                // it one short grace period before reporting a parse error.
+                std::thread::sleep(Duration::from_millis(150));
+                applied = apply_lua_file_change(index, &path, steam_dir.as_deref(), &previous_ids);
+            }
+            match applied {
                 Ok(outcome) => {
                     previous_ids = outcome.diff.after.clone();
                     if let Some(steam_dir) = steam_dir.as_deref() {
@@ -378,14 +387,22 @@ fn run_lua_watcher(index: &'static RuntimeIndex, lua_dir: PathBuf, steam_dir: Op
                         "manifest_sizes": index.snapshot_manifest_sizes(),
                     }));
                 }
-                Err(err) => write_event(&serde_json::json!({
-                    "event": "freebooter_lua_hot_reload_error",
-                    "path": path,
-                    "error": err.to_string(),
-                })),
+                Err(err) => {
+                    retry_paths.push(path.clone());
+                    write_event(&serde_json::json!({
+                        "event": "freebooter_lua_hot_reload_error",
+                        "path": path,
+                        "error": err.to_string(),
+                    }));
+                }
             }
         }
         seen = current;
+        // Do not commit fingerprints for files that failed to parse; retry on
+        // the next poll even if the file's mtime/size no longer changes.
+        for path in retry_paths {
+            seen.remove(&path);
+        }
     }
 }
 

@@ -90,14 +90,15 @@ impl LuaInstaller {
     }
 
     fn write_lua(&self, source_lua: &Path, dest: &Path, force_locked: bool) -> io::Result<()> {
-        if self.auto_update && !force_locked {
+        // Never truncate the watched Lua file in place: the injector's hot-reload
+        // watcher can read it between truncate and write and parse a partial file.
+        let bytes = if self.auto_update && !force_locked {
             let text = fs::read_to_string(source_lua)?;
-            let commented = lua::comment_out_manifest_pins(&text);
-            fs::write(dest, commented)?;
+            lua::comment_out_manifest_pins(&text).into_bytes()
         } else {
-            fs::copy(source_lua, dest)?;
-        }
-        Ok(())
+            fs::read(source_lua)?
+        };
+        write_atomic(dest, &bytes)
     }
 
     pub fn read_installed_lua(&self, app_id: i64) -> Option<PathBuf> {
@@ -170,10 +171,12 @@ impl LuaInstaller {
             return InstallResult::fail("Invalid manifest file name.");
         };
         let dest = dir.join(name);
-        if !dest.exists() {
-            if let Err(e) = fs::copy(manifest_path, &dest) {
-                return InstallResult::fail(e.to_string());
-            }
+        let mut file = match fs::File::open(manifest_path) {
+            Ok(f) => f,
+            Err(e) => return InstallResult::fail(e.to_string()),
+        };
+        if let Err(e) = extract_entry_to_atomic(&mut file, &dest) {
+            return InstallResult::fail(e.to_string());
         }
         InstallResult {
             manifest_count: 1,
@@ -229,11 +232,9 @@ impl LuaInstaller {
             }
             if is_manifest {
                 let dest = depot_dir.join(base);
-                if dest.exists() {
-                    result.manifest_count += 1;
-                    continue;
-                }
-                match extract_entry_to(&mut entry, &dest) {
+                // Always replace atomically: a previously interrupted, truncated
+                // manifest must not survive as "already installed".
+                match extract_entry_to_atomic(&mut entry, &dest) {
                     Ok(()) => result.manifest_count += 1,
                     Err(_) => result.failed.push(base.to_string()),
                 }
@@ -289,6 +290,51 @@ impl LuaInstaller {
     }
 }
 
+fn write_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = sibling_tmp_path(dest);
+    let result = (|| -> io::Result<()> {
+        let mut out = fs::File::create(&tmp)?;
+        out.write_all(bytes)?;
+        out.sync_all().ok();
+        fs::rename(&tmp, dest)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn sibling_tmp_path(dest: &Path) -> std::path::PathBuf {
+    let mut s = dest.as_os_str().to_os_string();
+    s.push(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    std::path::PathBuf::from(s)
+}
+
+fn extract_entry_to_atomic<R: io::Read>(entry: &mut R, dest: &Path) -> io::Result<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = sibling_tmp_path(dest);
+    let result = (|| -> io::Result<()> {
+        let mut out = fs::File::create(&tmp)?;
+        io::copy(entry, &mut out)?;
+        out.sync_all().ok();
+        fs::rename(&tmp, dest)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 fn extract_entry_to<R: io::Read>(entry: &mut R, dest: &Path) -> io::Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
@@ -337,6 +383,50 @@ mod tests {
         let lua = fs::read_to_string(root.join("config/stplug-in/123.lua")).unwrap();
         assert!(lua.contains("-- setManifestid(123"));
         assert!(root.join("depotcache/123_42.manifest").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_install_replaces_truncated_existing_manifest_atomically() {
+        let dir = std::env::temp_dir().join(format!(
+            "luatools-installer-repair-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("steam");
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("depotcache")).unwrap();
+        fs::write(root.join("steam.sh"), "#!/bin/sh\n").unwrap();
+        let manifest = root.join("depotcache/123_42.manifest");
+        fs::write(&manifest, b"PK\x03\x04").unwrap(); // simulate old truncated file
+
+        let zip_path = dir.join("123.zip");
+        fs::create_dir_all(&dir).unwrap();
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            use std::io::Write;
+            zw.start_file("123.lua", opts).unwrap();
+            zw.write_all(b"addappid(123)\n").unwrap();
+            zw.start_file("123_42.manifest", opts).unwrap();
+            zw.write_all(b"PK\x03\x04complete-manifest-data").unwrap();
+            zw.finish().unwrap();
+        }
+        let vault = LuaVault::with_root(dir.join("vault"), Some(root.join("config/stplug-in")));
+        let cache = CacheService::from_path(dir.join("cache.json"));
+        let lua_dir = steam::st_plug_in_dir(&root);
+        let installer = LuaInstaller::new(Some(root.clone()), Some(lua_dir), true, vault, cache);
+        let r = installer.install_zip(&zip_path, 123, false, None);
+        assert!(r.ok(), "{r:?}");
+        assert_eq!(
+            fs::read(&manifest).unwrap(),
+            b"PK\x03\x04complete-manifest-data"
+        );
+        assert!(fs::read_dir(root.join("depotcache"))
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains(".tmp-")));
         let _ = fs::remove_dir_all(&dir);
     }
 }
