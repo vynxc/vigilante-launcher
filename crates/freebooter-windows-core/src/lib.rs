@@ -355,11 +355,26 @@ fn spawn_lua_watcher(index: &'static RuntimeIndex, lua_dir: PathBuf, steam_dir: 
 fn run_lua_watcher(index: &'static RuntimeIndex, lua_dir: PathBuf, steam_dir: Option<PathBuf>) {
     let mut seen = snapshot_lua_files(&lua_dir);
     let mut previous_ids = index.managed_app_ids();
+    let mut deferred_zero: HashSet<PathBuf> = HashSet::new();
     loop {
         std::thread::sleep(Duration::from_millis(750));
         let current = snapshot_lua_files(&lua_dir);
         let mut retry_paths: Vec<PathBuf> = Vec::new();
         for path in changed_lua_paths(&seen, &current) {
+            // External editors often truncate then write. Defer a zero-byte
+            // observation once so an intermediate empty file never wipes the
+            // source's runtime entries; a file intentionally left empty is
+            // applied on the following poll.
+            if path.exists()
+                && std::fs::metadata(&path)
+                    .map(|m| m.len() == 0)
+                    .unwrap_or(false)
+                && !deferred_zero.contains(&path)
+            {
+                deferred_zero.insert(path.clone());
+                retry_paths.push(path);
+                continue;
+            }
             let mut applied =
                 apply_lua_file_change(index, &path, steam_dir.as_deref(), &previous_ids);
             if applied.is_err() && path.exists() {
@@ -370,6 +385,7 @@ fn run_lua_watcher(index: &'static RuntimeIndex, lua_dir: PathBuf, steam_dir: Op
             }
             match applied {
                 Ok(outcome) => {
+                    deferred_zero.remove(&path);
                     previous_ids = outcome.diff.after.clone();
                     if let Some(steam_dir) = steam_dir.as_deref() {
                         persist_depot_keys_event(index, steam_dir, "hot_reload");

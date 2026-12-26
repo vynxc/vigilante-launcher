@@ -132,10 +132,11 @@ cargo build --release --target x86_64-pc-windows-gnu -p luatools
 - Fixes aggregate LuaTools' API with public **Ryuu** (`files/fixes.json`) and
   **SkyFix** (`skyflarefox/fix` GitHub release assets) archives; provider fixes
   download directly and apply through the same backup/revert-safe extractor.
-- Hot reload is crash/race safe: the installer writes `.lua` and `.manifest`
-  files via atomic temp-file rename (and replaces previously truncated
-  manifests instead of skipping them), while the injector retries a transient
-  parse failure before reporting an error.
+- Hot reload is crash/race safe: installer and vault/editor writes replace live
+  `.lua` and `.manifest` files via atomic temp-file rename (and replace
+  previously truncated manifests instead of skipping them). The injector
+  defers a zero-byte observation once, retries transient parse failures, and
+  keeps retrying files that failed to parse instead of dropping them.
 - Release builds use `opt-level = "s"`, thin LTO, single codegen unit,
   `strip = "symbols"` and `panic = "abort"`; the bundled Linux injector is
   stripped before embedding. This reduced the Linux release binary to ~40 MB

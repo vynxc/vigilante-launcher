@@ -74,17 +74,28 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all().ok();
+    let tmp = PathBuf::from(format!(
+        "{}.tmp-{}-{}",
+        path.display(),
+        std::process::id(),
+        rand::random::<u64>()
+    ));
+    let result = (|| -> std::io::Result<()> {
+        {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all().ok();
+        }
+        if path.exists() {
+            let bak = PathBuf::from(format!("{}.bak", path.display()));
+            let _ = fs::copy(path, bak);
+        }
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    if path.exists() {
-        let bak = PathBuf::from(format!("{}.bak", path.display()));
-        let _ = fs::copy(path, bak);
-    }
-    fs::rename(&tmp, path)
+    result
 }
 
 pub fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {

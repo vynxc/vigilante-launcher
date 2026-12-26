@@ -333,7 +333,12 @@ impl LuaVault {
                 return false;
             }
         }
-        if fs::copy(&source, &live).is_err() {
+        // The live file is watched by steam-freebooter's hot reload. Never
+        // truncate it in place or the watcher can observe a zero-byte Lua file.
+        let Ok(bytes) = fs::read(&source) else {
+            return false;
+        };
+        if paths::atomic_write_bytes(&live, &bytes).is_err() {
             return false;
         }
         self.set_edit_base(app_id, None);
@@ -349,7 +354,7 @@ impl LuaVault {
                 return false;
             }
         }
-        if fs::write(&live, text).is_err() {
+        if paths::atomic_write_bytes(&live, text.as_bytes()).is_err() {
             return false;
         }
         self.set_edit_base(app_id, None);
@@ -502,5 +507,45 @@ fn describe(
         manifest_ids,
         depot_count,
         dlc_count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_writes_are_atomic_and_variant_apply_replaces_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "luavault-atomic-test-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let live_dir = dir.join("live");
+        fs::create_dir_all(&live_dir).unwrap();
+        let vault = LuaVault::with_root(dir.join("vault"), Some(live_dir.clone()));
+        let live = live_dir.join("123.lua");
+        fs::write(&live, "addappid(123)\n").unwrap();
+
+        assert!(vault.write_live(123, "addappid(123)\naddappid(124)\n"));
+        assert_eq!(
+            fs::read_to_string(&live).unwrap(),
+            "addappid(123)\naddappid(124)\n"
+        );
+
+        let variant = vault
+            .save_text(123, "addappid(123)\n", Some("preset"))
+            .unwrap();
+        assert!(vault.write_live(123, "addappid(999)\n"));
+        assert!(vault.apply(123, &variant));
+        assert_eq!(fs::read_to_string(&live).unwrap(), "addappid(123)\n");
+
+        let leftovers: Vec<_> = fs::read_dir(&live_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
