@@ -300,7 +300,7 @@ impl AppView {
                         .text_color(if waiting {
                             theme::text_muted()
                         } else {
-                            theme::on_accent().into()
+                            theme::on_accent()
                         })
                         .text_size(px(14.))
                         .font_weight(theme::W_600)

@@ -431,7 +431,7 @@ fn read_progress(progress: Option<&KvNode>) -> Option<AchievementProgress> {
         .unwrap_or_default();
     let min_val = progress.child("min_val").map(|n| n.as_num()).unwrap_or(0.0);
     let max_val = progress.child("max_val").map(|n| n.as_num()).unwrap_or(0.0);
-    if stat_name.is_empty() || !(max_val > min_val) {
+    if stat_name.is_empty() || max_val.partial_cmp(&min_val) != Some(std::cmp::Ordering::Greater) {
         return None;
     }
     Some(AchievementProgress {
@@ -481,7 +481,7 @@ fn read_schema(core: &AppCore, app_id: i64) -> Option<Schema> {
         let api_name = child.child("name").map(|n| n.as_str()).unwrap_or_default();
         let protected = (child.child("permission").map(|n| n.as_int()).unwrap_or(0) & 3) != 0;
         match stat_type(child) {
-            1 | 2 | 3 => {
+            1..=3 => {
                 let display_name = localized(
                     child.child("display").and_then(|d| d.child("name")),
                     &language,

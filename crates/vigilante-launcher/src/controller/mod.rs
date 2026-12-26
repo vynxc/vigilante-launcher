@@ -661,7 +661,7 @@ impl Controller {
                         }
                     })
                     .collect();
-                items.sort_by(|a, b| b.modified.cmp(&a.modified));
+                items.sort_by_key(|a| std::cmp::Reverse(a.modified));
                 if core.uses_freebooter() {
                     let pairs: Vec<(i64, Option<String>)> = items
                         .iter()
@@ -696,7 +696,7 @@ impl Controller {
         // staging sweep. These mirror the Windows startup side effects.
         let core = self.core.clone();
         self.rt.spawn(async move {
-            let _ = tokio::task::spawn_blocking(paths::sweep_staging);
+            drop(tokio::task::spawn_blocking(paths::sweep_staging));
             let donate = core.donate.clone();
             let hardware = core.hardware.clone();
             freebooter::sync_hubcap_key(core.settings.hubcap_api_key().as_deref());

@@ -426,10 +426,8 @@ async fn wait_for_callback(listener: TcpListener) -> Result<String, AuthError> {
             match k.as_ref() {
                 "code" => code = Some(v.into_owned()),
                 "error_description" => error = Some(v.into_owned()),
-                "error" => {
-                    if error.is_none() {
-                        error = Some(v.into_owned());
-                    }
+                "error" if error.is_none() => {
+                    error = Some(v.into_owned());
                 }
                 _ => {}
             }

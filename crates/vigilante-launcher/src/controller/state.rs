@@ -311,6 +311,7 @@ impl Default for BuildsState {
     }
 }
 
+#[derive(Default)]
 pub struct ToolsState {
     pub games: Vec<LuaTile>,
     pub selected: Option<i64>,
@@ -328,29 +329,6 @@ pub struct ToolsState {
     pub launch_state: Option<appinfo::LaunchState>,
     pub launch_edit: Vec<appinfo::LaunchOption>,
     pub launch_loading: bool,
-}
-
-impl Default for ToolsState {
-    fn default() -> Self {
-        Self {
-            games: Vec::new(),
-            selected: None,
-            playtime: None,
-            edit_hours: String::new(),
-            account_id: None,
-            status: None,
-            error: None,
-            snapshot: None,
-            stats_loading: false,
-            achievement_edits: HashMap::new(),
-            stat_inputs: HashMap::new(),
-            achievement_search: String::new(),
-            stat_search: String::new(),
-            launch_state: None,
-            launch_edit: Vec::new(),
-            launch_loading: false,
-        }
-    }
 }
 
 #[derive(Default)]
@@ -394,22 +372,12 @@ pub struct SettingsState {
     pub extra_error: Option<String>,
 }
 
+#[derive(Default)]
 pub struct ModeState {
     pub loader: LoaderHint,
     pub sf_status: FreebooterStatus,
     pub busy: bool,
     pub error: Option<String>,
-}
-
-impl Default for ModeState {
-    fn default() -> Self {
-        Self {
-            loader: LoaderHint::default(),
-            sf_status: FreebooterStatus::default(),
-            busy: false,
-            error: None,
-        }
-    }
 }
 
 #[derive(Clone)]

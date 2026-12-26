@@ -272,12 +272,7 @@ impl AppView {
                  opts: Vec<String>,
                  current: String,
                  setter: fn(&mut crate::controller::Controller, String)| {
-                    let items: Vec<(usize, String)> = opts
-                        .iter()
-                        .cloned()
-                        .enumerate()
-                        .map(|(i, s)| (i, s))
-                        .collect();
+                    let items: Vec<(usize, String)> = opts.iter().cloned().enumerate().collect();
                     let active = opts.iter().position(|o| o == &current).unwrap_or(0);
                     let weak = weak.clone();
                     let opts_for_cb = opts.clone();

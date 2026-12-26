@@ -121,7 +121,7 @@ pub fn effective_steam_path(settings: &SettingsService) -> Option<PathBuf> {
 pub fn steam_launcher_path(root: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        return root.join("Steam.exe");
+        root.join("Steam.exe")
     }
     #[cfg(not(windows))]
     {

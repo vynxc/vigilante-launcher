@@ -308,9 +308,7 @@ pub async fn walftech_download(
         last_err = format!(
             "Walftech download failed ({}){}",
             status.as_u16(),
-            if body.trim().starts_with('<') {
-                String::new()
-            } else if body.trim().is_empty() {
+            if body.trim().starts_with('<') || body.trim().is_empty() {
                 String::new()
             } else {
                 format!(": {}", body.trim().chars().take(140).collect::<String>())

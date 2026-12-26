@@ -284,20 +284,6 @@ pub fn comment_out_manifest_pins(lua: &str) -> String {
         .join("\n")
 }
 
-/// Removes active `setManifestid` pins from a text (inverse of pinning).
-pub fn strip_manifest_pins(lua: &str) -> String {
-    lua.split('\n')
-        .map(|line| {
-            if line.trim_start().starts_with("--") {
-                line.to_string()
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 pub fn build_id_from_name(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy();
     build_id_re().captures(&stem).map(|c| c[1].to_string())

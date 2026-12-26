@@ -675,7 +675,7 @@ impl AppView {
         let launch_changed = !launch_loading
             && launch_state.is_some()
             && original_args.as_deref() != Some(arguments.as_str())
-            && launch_edit.first().is_some();
+            && !launch_edit.is_empty();
         let launch_row = if launch_loading {
             settings_row(
                 "Launch options",
@@ -1211,11 +1211,7 @@ impl AppView {
                 };
                 let name = if !base_named && e.has_key() {
                     base_named = true;
-                    if e.id == base_app_id {
-                        "Base game".to_string()
-                    } else {
-                        "Base game".to_string()
-                    }
+                    "Base game".to_string()
                 } else {
                     e.comment
                         .clone()

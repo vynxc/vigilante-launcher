@@ -240,10 +240,4 @@ mod tests {
         assert_eq!(mask_token("ghp_1234567890abcdef"), "ghp_…cdef");
         assert_eq!(mask_token("short"), "••••••••");
     }
-
-    #[test]
-    fn device_response_parsing_handles_pending() {
-        // Compile-time safety check for the public endpoint constants used above.
-        assert!(config::GITHUB_REPO_URL.starts_with("https://github.com/"));
-    }
 }

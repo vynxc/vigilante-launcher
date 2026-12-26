@@ -384,23 +384,6 @@ pub const ALL_PATTERNS: &[Win64Pattern] = &[
     PCH_MSG_NAME_FROM_EMSG_V2,
 ];
 
-/// Verified interface-map vtable locations in the same Windows build.
-/// Slots are 8-byte pointers; the first slot after the CompleteObjectLocator
-/// pointer is index 0 for these tables.
-pub const VTABLE_ICLIENT_UTILS_MAP_RVA: u32 = 0x1521fa0;
-pub const VTABLE_ICLIENT_APPS_MAP_RVA: u32 = 0x15239a8;
-pub const VTABLE_ICLIENT_USER_MAP_RVA: u32 = 0x151c4e8;
-
-/// Verified Windows VFT slots (MSVC x64 layout).
-pub mod win64_vft {
-    pub const ICLIENT_USER_BLOGGED_ON: usize = 4;
-    pub const ICLIENT_APPS_GET_DLC_COUNT: usize = 8;
-    pub const ICLIENT_UTILS_GET_OFFLINE_MODE: usize = 17;
-    pub const ICLIENT_UTILS_SET_APP_ID_FOR_CURRENT_PIPE: usize = 18;
-    pub const ICLIENT_UTILS_GET_APP_ID: usize = 19;
-    pub const CUSER_GET_SUBSCRIBED_APPS: usize = 183;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,14 +407,5 @@ mod tests {
             );
             assert!(pattern.stolen_bytes >= 14);
         }
-    }
-
-    #[test]
-    fn windows_vft_indices_match_verified_slots() {
-        assert_eq!(win64_vft::ICLIENT_USER_BLOGGED_ON, 4);
-        assert_eq!(win64_vft::ICLIENT_APPS_GET_DLC_COUNT, 8);
-        assert_eq!(win64_vft::ICLIENT_UTILS_GET_OFFLINE_MODE, 17);
-        assert_eq!(win64_vft::ICLIENT_UTILS_GET_APP_ID, 19);
-        assert_eq!(win64_vft::CUSER_GET_SUBSCRIBED_APPS, 183);
     }
 }

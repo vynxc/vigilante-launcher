@@ -804,12 +804,10 @@ fn quoted_tokens(line: &str) -> Vec<&str> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 enum WireValue<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
-    Fixed32(u32),
-    Fixed64(u64),
+    Other,
 }
 
 fn parse_fields(buf: &[u8]) -> Option<Vec<(u32, WireValue<'_>)>> {
@@ -828,9 +826,8 @@ fn parse_fields(buf: &[u8]) -> Option<Vec<(u32, WireValue<'_>)>> {
                 if pos + 8 > buf.len() {
                     return None;
                 }
-                let v = u64::from_le_bytes(buf[pos..pos + 8].try_into().ok()?);
                 pos += 8;
-                WireValue::Fixed64(v)
+                WireValue::Other
             }
             2 => {
                 let len = read_varint(buf, &mut pos)? as usize;
@@ -845,9 +842,8 @@ fn parse_fields(buf: &[u8]) -> Option<Vec<(u32, WireValue<'_>)>> {
                 if pos + 4 > buf.len() {
                     return None;
                 }
-                let v = u32::from_le_bytes(buf[pos..pos + 4].try_into().ok()?);
                 pos += 4;
-                WireValue::Fixed32(v)
+                WireValue::Other
             }
             _ => return None,
         };

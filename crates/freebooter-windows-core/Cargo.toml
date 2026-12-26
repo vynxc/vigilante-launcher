@@ -12,7 +12,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 freebooter-core = { path = "../.." }
-freebooter-eos = { path = "../freebooter-eos" }
 hex = "0.4"
 parking_lot = "0.12"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

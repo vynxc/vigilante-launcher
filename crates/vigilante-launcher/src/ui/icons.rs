@@ -1,6 +1,5 @@
 //! Stroke SVG icon subset bundled with the app.
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Library,
@@ -21,15 +20,6 @@ pub enum Icon {
     Trash,
     Check,
     Close,
-    Refresh,
-    Edit,
-    Copy,
-    Folder,
-    External,
-    Warning,
-    Play,
-    Pause,
-    Stop,
 }
 
 impl Icon {
@@ -53,15 +43,6 @@ impl Icon {
             Icon::Trash => "ui-trash",
             Icon::Check => "ui-check",
             Icon::Close => "ui-close",
-            Icon::Refresh => "ui-refresh",
-            Icon::Edit => "ui-edit",
-            Icon::Copy => "ui-copy",
-            Icon::Folder => "ui-folder",
-            Icon::External => "ui-external",
-            Icon::Warning => "ui-warning",
-            Icon::Play => "ui-play",
-            Icon::Pause => "ui-pause",
-            Icon::Stop => "ui-stop",
         }
     }
 
@@ -89,15 +70,6 @@ pub const ICON_NAMES: &[&str] = &[
     "ui-trash",
     "ui-check",
     "ui-close",
-    "ui-refresh",
-    "ui-edit",
-    "ui-copy",
-    "ui-folder",
-    "ui-external",
-    "ui-warning",
-    "ui-play",
-    "ui-pause",
-    "ui-stop",
 ];
 
 pub fn icon_bytes(file: &str) -> Option<&'static [u8]> {
@@ -120,15 +92,6 @@ pub fn icon_bytes(file: &str) -> Option<&'static [u8]> {
         "ui-trash" => include_bytes!("../../assets/icons/ui-trash.svg"),
         "ui-check" => include_bytes!("../../assets/icons/ui-check.svg"),
         "ui-close" => include_bytes!("../../assets/icons/ui-close.svg"),
-        "ui-refresh" => include_bytes!("../../assets/icons/ui-refresh.svg"),
-        "ui-edit" => include_bytes!("../../assets/icons/ui-edit.svg"),
-        "ui-copy" => include_bytes!("../../assets/icons/ui-copy.svg"),
-        "ui-folder" => include_bytes!("../../assets/icons/ui-folder.svg"),
-        "ui-external" => include_bytes!("../../assets/icons/ui-external.svg"),
-        "ui-warning" => include_bytes!("../../assets/icons/ui-warning.svg"),
-        "ui-play" => include_bytes!("../../assets/icons/ui-play.svg"),
-        "ui-pause" => include_bytes!("../../assets/icons/ui-pause.svg"),
-        "ui-stop" => include_bytes!("../../assets/icons/ui-stop.svg"),
         _ => return None,
     })
 }

@@ -47,7 +47,9 @@ static SUBSCRIBED_LOG_COUNT: AtomicU32 = AtomicU32::new(0);
 static CREATE_PROCESS_INSTALLED: AtomicBool = AtomicBool::new(false);
 pub static CREATE_PROCESS_A_TRAMP: AtomicUsize = AtomicUsize::new(0);
 
-struct SendDetour(Detour);
+struct SendDetour {
+    _detour: Detour,
+}
 unsafe impl Send for SendDetour {}
 
 static DETOURS: OnceLock<Mutex<Vec<SendDetour>>> = OnceLock::new();
@@ -148,7 +150,7 @@ fn install_hook(label: &str, target: usize, replacement: usize, trampoline: &Ato
             DETOURS
                 .get_or_init(|| Mutex::new(Vec::new()))
                 .lock()
-                .push(SendDetour(detour));
+                .push(SendDetour { _detour: detour });
             crate::write_event(&serde_json::json!({
                 "event": "freebooter_windows_hook_installed",
                 "hook": label,
@@ -494,10 +496,8 @@ fn try_extend_anonymous_package() -> bool {
 }
 
 fn maybe_extend_anonymous_package() {
-    if PACKAGE_EXTEND_PENDING.swap(false, Ordering::AcqRel) {
-        if !try_extend_anonymous_package() {
-            PACKAGE_EXTEND_PENDING.store(true, Ordering::Release);
-        }
+    if PACKAGE_EXTEND_PENDING.swap(false, Ordering::AcqRel) && !try_extend_anonymous_package() {
+        PACKAGE_EXTEND_PENDING.store(true, Ordering::Release);
     }
 }
 
@@ -614,14 +614,10 @@ unsafe extern "system" fn hk_get_subscribed_apps(
 
 unsafe fn depot_id_from_key_name(name: &str) -> Option<u32> {
     let lower = name.to_ascii_lowercase();
-    let marker = if let Some(pos) = lower.rfind("\\decryptionkey") {
-        (pos, '\\')
-    } else if let Some(pos) = lower.rfind("/decryptionkey") {
-        (pos, '/')
-    } else {
-        return None;
-    };
-    let (pos, sep) = marker;
+    let (pos, sep) = lower
+        .rfind("\\decryptionkey")
+        .map(|pos| (pos, '\\'))
+        .or_else(|| lower.rfind("/decryptionkey").map(|pos| (pos, '/')))?;
     let prefix = &name[..pos];
     let start = prefix.rfind(sep).map(|idx| idx + 1).unwrap_or(0);
     prefix[start..].trim().parse::<u32>().ok()
@@ -1022,7 +1018,10 @@ fn plan_process_launch(
         };
         if contains_process_dir(&haystack, &dir) {
             let len = dir.as_os_str().len();
-            if best.as_ref().is_none_or(|(best_len, _, _)| len > *best_len) {
+            if best
+                .as_ref()
+                .map_or(true, |(best_len, _, _)| len > *best_len)
+            {
                 best = Some((len, id, dir));
             }
         }
@@ -1209,8 +1208,8 @@ unsafe fn read_environment_block_ansi(ptr: *const c_void) -> Vec<String> {
     out
 }
 
-fn build_environment_block_ansi(entries: &mut Vec<String>) -> Vec<u8> {
-    entries.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+fn build_environment_block_ansi(entries: &mut [String]) -> Vec<u8> {
+    entries.sort_by_key(|entry| entry.to_ascii_lowercase());
     let mut block = Vec::new();
     for entry in entries.iter() {
         block.extend_from_slice(&string_to_ansi_bytes(entry));
@@ -1220,8 +1219,8 @@ fn build_environment_block_ansi(entries: &mut Vec<String>) -> Vec<u8> {
     block
 }
 
-fn build_environment_block(entries: &mut Vec<String>) -> Vec<u16> {
-    entries.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+fn build_environment_block(entries: &mut [String]) -> Vec<u16> {
+    entries.sort_by_key(|entry| entry.to_ascii_lowercase());
     let mut block = Vec::new();
     for entry in entries.iter() {
         block.extend(entry.encode_utf16());
@@ -1279,7 +1278,7 @@ fn inject_dll_into_process(process: *mut c_void, dll_path: &Path) -> bool {
     let load_library = if kernel32.is_null() {
         None
     } else {
-        unsafe { GetProcAddress(kernel32, b"LoadLibraryW\0".as_ptr()) }
+        unsafe { GetProcAddress(kernel32, c"LoadLibraryW".as_ptr().cast()) }
     };
     let Some(load_library) = load_library else {
         unsafe {
@@ -1325,7 +1324,7 @@ pub fn install_create_process_hook() {
         CREATE_PROCESS_INSTALLED.store(false, Ordering::Release);
         return;
     }
-    let target = unsafe { GetProcAddress(kernel32, b"CreateProcessW\0".as_ptr()) }
+    let target = unsafe { GetProcAddress(kernel32, c"CreateProcessW".as_ptr().cast()) }
         .map(|f| f as usize)
         .unwrap_or(0);
     let mut installed = false;
@@ -1337,7 +1336,7 @@ pub fn install_create_process_hook() {
     ) {
         installed = true;
     }
-    let target_a = unsafe { GetProcAddress(kernel32, b"CreateProcessA\0".as_ptr()) }
+    let target_a = unsafe { GetProcAddress(kernel32, c"CreateProcessA".as_ptr().cast()) }
         .map(|f| f as usize)
         .unwrap_or(0);
     if install_hook(

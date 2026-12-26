@@ -617,6 +617,7 @@ pub async fn run_depot(
 }
 
 /// Downloads selected depots, preparing manifests first. Returns number done.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_depots(
     core: &AppCore,
     app_id: i64,
@@ -674,7 +675,7 @@ pub async fn download_depots(
                 })
             }) else {
                 return Err(ServiceError::Aborted {
-                    message: format!("Couldn't get this depot's manifest."),
+                    message: "Couldn't get this depot's manifest.".to_string(),
                     is_cancellation: false,
                 });
             };

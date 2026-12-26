@@ -187,10 +187,10 @@ pub fn config_dir() -> Result<PathBuf, ConfigError> {
             return Ok(PathBuf::from(dir).join("steam-freebooter"));
         }
         let home = std::env::var_os("USERPROFILE").ok_or(ConfigError::NoHome)?;
-        return Ok(PathBuf::from(home)
+        Ok(PathBuf::from(home)
             .join("AppData")
             .join("Roaming")
-            .join("steam-freebooter"));
+            .join("steam-freebooter"))
     }
     #[cfg(not(windows))]
     {
@@ -215,10 +215,10 @@ pub fn data_dir() -> Result<PathBuf, ConfigError> {
             return Ok(PathBuf::from(dir).join("steam-freebooter"));
         }
         let home = std::env::var_os("USERPROFILE").ok_or(ConfigError::NoHome)?;
-        return Ok(PathBuf::from(home)
+        Ok(PathBuf::from(home)
             .join("AppData")
             .join("Local")
-            .join("steam-freebooter"));
+            .join("steam-freebooter"))
     }
     #[cfg(not(windows))]
     {
@@ -237,7 +237,7 @@ pub fn state_dir() -> Result<PathBuf, ConfigError> {
     }
     #[cfg(windows)]
     {
-        return Ok(data_dir()?.join("state"));
+        Ok(data_dir()?.join("state"))
     }
     #[cfg(not(windows))]
     {

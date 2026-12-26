@@ -26,8 +26,11 @@ use crate::steam;
 const RELEASES_OWNER: &str = "vynxc";
 const RELEASES_REPO: &str = "steam-freebooter-builds";
 const VERSION_MARKER: &str = ".vigilante-version";
+#[cfg(not(windows))]
 const PUBLIC_LAUNCHER: &str = "steam-freebooter-steam";
+#[cfg(not(windows))]
 const DEV_LAUNCHER: &str = "bin/freebooter-steam";
+#[cfg(not(windows))]
 const BUNDLED_VERSION: &str = "vigilante-2026.12.25-rtti-resolver-clean-x86_64";
 /// Updated 64-bit SteamRT3 injector bundled so the port works without
 /// downloading the legacy 32-bit public release.
@@ -42,7 +45,7 @@ const BUNDLED_WIN_CORE: &[u8] = include_bytes!("../vendor/freebooter/win64/vigil
 #[cfg(windows)]
 const BUNDLED_WIN_EOS: &[u8] = include_bytes!("../vendor/freebooter/win64/vigilante_eos.dll");
 #[cfg(windows)]
-const WINDOWS_VERSION: &str = "vigilante-2026.12.21-windows-x64";
+const WINDOWS_VERSION: &str = "vigilante-2026.12.26-windows-x64";
 #[cfg(windows)]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -54,9 +57,9 @@ pub fn config_dir() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        return dirs::config_dir()
+        dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("steam-freebooter");
+            .join("steam-freebooter")
     }
     #[cfg(not(windows))]
     {
@@ -79,10 +82,10 @@ pub fn data_dir() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        return dirs::data_local_dir()
+        dirs::data_local_dir()
             .or_else(dirs::data_dir)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("steam-freebooter");
+            .join("steam-freebooter")
     }
     #[cfg(not(windows))]
     {
@@ -103,7 +106,7 @@ pub fn config_path() -> PathBuf {
 pub fn log_path() -> PathBuf {
     #[cfg(windows)]
     {
-        return data_dir().join("logs").join("events.jsonl");
+        data_dir().join("logs").join("events.jsonl")
     }
     #[cfg(not(windows))]
     {
@@ -116,9 +119,9 @@ pub fn log_path() -> PathBuf {
 pub fn lib64_injector_path() -> PathBuf {
     #[cfg(windows)]
     {
-        return steam::detect_steam_path()
+        steam::detect_steam_path()
             .unwrap_or_else(data_dir)
-            .join("vigilante_core.dll");
+            .join("vigilante_core.dll")
     }
     #[cfg(not(windows))]
     {
@@ -129,9 +132,9 @@ pub fn lib64_injector_path() -> PathBuf {
 pub fn lib32_injector_path() -> PathBuf {
     #[cfg(windows)]
     {
-        return steam::detect_steam_path()
+        steam::detect_steam_path()
             .unwrap_or_else(data_dir)
-            .join("vigilante_eos.dll");
+            .join("vigilante_eos.dll")
     }
     #[cfg(not(windows))]
     {
@@ -171,7 +174,7 @@ fn windows_runtime_installed() -> bool {
 pub fn managed_runtime_present() -> bool {
     #[cfg(windows)]
     {
-        return windows_runtime_installed();
+        windows_runtime_installed()
     }
     #[cfg(not(windows))]
     {
@@ -197,7 +200,7 @@ fn legacy_generated_launcher_present() -> bool {
 pub fn dev_layout_present() -> bool {
     #[cfg(windows)]
     {
-        return false;
+        false
     }
     #[cfg(not(windows))]
     {
@@ -214,7 +217,7 @@ pub fn dev_layout_present() -> bool {
 pub fn public_layout_present() -> bool {
     #[cfg(windows)]
     {
-        return false;
+        false
     }
     #[cfg(not(windows))]
     {
@@ -229,7 +232,7 @@ pub fn public_layout_present() -> bool {
 pub fn installed() -> bool {
     #[cfg(windows)]
     {
-        return windows_runtime_installed();
+        windows_runtime_installed()
     }
     #[cfg(not(windows))]
     {
@@ -254,7 +257,7 @@ pub fn launcher_path() -> Option<PathBuf> {
     {
         let root = windows_steam_root()?;
         let exe = root.join("Steam.exe");
-        return exe.is_file().then_some(exe);
+        exe.is_file().then_some(exe)
     }
     #[cfg(not(windows))]
     {
@@ -807,7 +810,7 @@ fn cleanup_legacy_cef_files() {
 pub fn uninstall_public() -> Result<(), String> {
     #[cfg(windows)]
     {
-        return uninstall_windows();
+        uninstall_windows()
     }
     #[cfg(not(windows))]
     {
@@ -1005,6 +1008,8 @@ pub fn add_entry(app_id: i64, name: Option<&str>) -> bool {
 }
 
 fn fill_entry_name(text: &str, app_id: i64, name: &str) -> Option<String> {
+    static ENTRY_ID_RE: OnceLock<Regex> = OnceLock::new();
+    let entry_id_re = ENTRY_ID_RE.get_or_init(|| Regex::new(r"^\s*id:\s*(\d+)\s*$").unwrap());
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.iter().position(|l| l.trim_end() == "Entries:")?;
     let mut in_entry = false;
@@ -1042,7 +1047,7 @@ fn fill_entry_name(text: &str, app_id: i64, name: &str) -> Option<String> {
                     if top2 || t2.starts_with("- ") {
                         break;
                     }
-                    if let Some(cap) = Regex::new(r"^\s*id:\s*(\d+)\s*$").unwrap().captures(l2) {
+                    if let Some(cap) = entry_id_re.captures(l2) {
                         if cap[1].parse::<i64>().ok() == Some(app_id) {
                             block_id_match = true;
                         }
@@ -1484,11 +1489,11 @@ fn set_env_line(text: &str, name: &str, value: Option<&str>) -> String {
 // SteamStub DRM removal (copied minimal crate from steam-freebooter)
 // ---------------------------------------------------------------------------
 
-pub fn remove_steamstub_in_dir(install_dir: &Path) -> Result<crate::steamstub::ScanReport, String> {
+pub fn remove_steamstub_in_dir(install_dir: &Path) -> Result<steamstub_drm::ScanReport, String> {
     if !install_dir.is_dir() {
         return Err("Game folder not found. Is it installed?".into());
     }
-    Ok(crate::steamstub::scan_directory(install_dir))
+    Ok(steamstub_drm::scan_directory(install_dir))
 }
 
 #[cfg(test)]

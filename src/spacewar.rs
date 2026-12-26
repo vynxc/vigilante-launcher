@@ -378,7 +378,7 @@ mod tests {
     fn leaves_other_games_and_unknown_fields_untouched() {
         let entry = game_entry((0x05u64 << 24) | 999, Some("Other Game"), 10);
         let unknown_top = varint_field(99, 123456);
-        let body = games_played_body(&[entry.clone()], &unknown_top);
+        let body = games_played_body(std::slice::from_ref(&entry), &unknown_top);
         assert_eq!(
             rewrite_games_played_body(&body, 4704690, Some("Name")),
             None

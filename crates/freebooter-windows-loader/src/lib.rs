@@ -123,7 +123,7 @@ unsafe fn load_real_hid() -> bool {
     REAL_HID.store(module, Ordering::Release);
     for (index, name) in HID_EXPORTS.iter().enumerate() {
         let proc_name = format!("{name}\0");
-        let addr: FARPROC = GetProcAddress(module, proc_name.as_ptr() as *const u8);
+        let addr: FARPROC = GetProcAddress(module, proc_name.as_ptr());
         let addr = addr.map(|f| f as usize).unwrap_or(0);
         HID_ORIGINALS[index] = addr;
     }
@@ -182,8 +182,14 @@ unsafe extern "system" fn load_core_worker(_param: *mut c_void) -> u32 {
     0
 }
 
+/// Windows DLL entry point.
+///
+/// # Safety
+///
+/// Called by the Windows loader with a valid module handle; it must not be
+/// invoked directly.
 #[no_mangle]
-pub extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
+pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
     const DLL_PROCESS_ATTACH: u32 = 1;
     const DLL_PROCESS_DETACH: u32 = 0;
     match reason {

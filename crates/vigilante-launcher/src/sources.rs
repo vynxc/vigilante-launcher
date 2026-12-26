@@ -393,39 +393,9 @@ pub fn statuses_map(rows: &[SourceCheckRow]) -> HashMap<String, String> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extra_source_template_rows() {
-        let dir = std::env::temp_dir().join(format!("vigilante-src-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let settings = SettingsService::from_path(dir.join("settings.json"));
-        let s = ExtraSourceConfig {
-            id: "manifesthub".into(),
-            name: "ManifestHub".into(),
-            url_template: "https://example.invalid/manifest?apikey={key}&appid={appid}".into(),
-            requires_key: true,
-            key: None,
-            discord_url: None,
-        };
-        let row = extra_row(&s);
-        assert_eq!(row.status, "unknown");
-        assert!(row.locked);
-        assert!(row.requires_key);
-        let mut s2 = s;
-        s2.key = Some("abc".into());
-        let row = extra_row(&s2);
-        assert_eq!(row.status, "available");
-        assert!(row.can_download());
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = settings;
-    }
-}
-
 /// Resolves a source by its id/display name using the registry built-ins and
 /// `ExtraSources`, without needing a prechecked `SourceCheckRow`.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_by_name(
     api: &crate::api::LuaToolsApiClient,
     hubcap: &crate::api::HubcapService,
@@ -481,4 +451,35 @@ pub async fn download_by_name(
     }
     api.download_manifest(appid, source_name, game_name, progress)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_source_template_rows() {
+        let dir = std::env::temp_dir().join(format!("vigilante-src-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = SettingsService::from_path(dir.join("settings.json"));
+        let s = ExtraSourceConfig {
+            id: "manifesthub".into(),
+            name: "ManifestHub".into(),
+            url_template: "https://example.invalid/manifest?apikey={key}&appid={appid}".into(),
+            requires_key: true,
+            key: None,
+            discord_url: None,
+        };
+        let row = extra_row(&s);
+        assert_eq!(row.status, "unknown");
+        assert!(row.locked);
+        assert!(row.requires_key);
+        let mut s2 = s;
+        s2.key = Some("abc".into());
+        let row = extra_row(&s2);
+        assert_eq!(row.status, "available");
+        assert!(row.can_download());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = settings;
+    }
 }

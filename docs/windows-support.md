@@ -57,7 +57,11 @@ Resolved hooks (all fail open individually and emit JSONL events):
   extension/license refresh on anonymous package info)
 - `SpawnProcess`
 - `BBuildAndAsyncSendFrame` / `RecvPkt` for `ContentServerDirectory.GetManifestRequestCode#1`
-  and outgoing `CMsgClientGamesPlayed` rewriting
+  and outgoing `CMsgClientGamesPlayed` rewriting. `RecvPkt` supports both the older
+  `CNetPacket` field layout (`m_pubData` at `+0x08`) and the newer layout seen in
+  Steam build `1797911173` where eight extra bytes precede the fields; it detects
+  the layout by checking whether the qword at `+0x08` points to readable memory and
+  validates packet ranges with `VirtualQuery` before parsing.
 - `CreateProcessW` and `CreateProcessA` for automatic launch fixes
 
 Steam persistence on Windows writes 32-byte depot keys to
@@ -200,6 +204,18 @@ Windows 11 x64 VM (fresh overlay; original VM disk untouched):
   DLLs + Registry Run autostart + config/version marker), `freebooter flag`
   for `spacewar_fix`/`epic_fix`, and third-party `hid.dll` conflict refusal
   without overwriting the existing file.
+- Live Steam validation (2026-12-26) on Windows 11 x64 against Steam client
+  `1797911173` (`steamclient64.dll` SHA-256
+  `86733271337f4da121be79dbf1112373ffe1dc96484e4f5d8882f4bdafe0a8b1`,
+  30,040,064 bytes): installed the embedded runtime with
+  `vigilante-launcher.exe freebooter install-bundled`, started Steam with the
+  real cached account token, and verified `steamui_login.txt` reached
+  `SetLoginState: Success`. The loader confirmed `real_hid_loaded=true`, loaded
+  `vigilante_core.dll`, the per-hash online pattern TOML resolved all 9 hooks
+  (`freebooter_windows_hooks_installed`, `installed=9`), and the live
+  `GetSubscribedApps` hook observed all 402 subscribed apps on the signed-in
+  account. No new crash dump was produced after the `RecvPkt` layout
+  normalization fix.
 
 Known limits:
 
@@ -207,15 +223,17 @@ Known limits:
   `1.0.2.3`) could not be exercised under Wine because its loader blocks before
   hook installation; other SDK builds above validate the hook path on real
   Windows.
-- The real Steam login/friends UI and an actual multiplayer game session were
-  not run in this validation pass; hook resolution, launch env/injection and
-  packet rewriting are covered by the harness and unit tests above.
+- The Steam friends UI and an actual multiplayer game session were not
+  exercised; hook resolution, live login, launch env/injection and packet
+  rewriting are covered by the live validation, harness, and unit tests above.
 
 ## Signature reference
 
-The verified primary signature table and VFT indices live in
+The verified primary signature table lives in
 [`src/win64_patterns.rs`](../src/win64_patterns.rs). The 2026-12-16 Windows
-build `1797451042` (`steamclient64.dll` SHA-256 `ab7eded...`) is the verified
-target; pattern resolution always scans by signature at runtime and only uses
-RVAs as tie-breakers for an exact hash match. For other Steam builds the
-pattern cache/channel supplies per-hash signatures instead of hardcoded RVAs.
+build `1797451042` (`steamclient64.dll` SHA-256 `ab7eded...`) is the embedded
+fallback target; pattern resolution always scans by signature at runtime and
+only uses RVAs as tie-breakers for an exact hash match. For other Steam builds
+the pattern cache/channel supplies per-hash signatures instead of hardcoded
+RVAs, and the 2026-12-21 client build `1797911173` (`8673327...`) was validated
+through that path during live Steam login.

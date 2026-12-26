@@ -1,10 +1,9 @@
-#![allow(dead_code)]
 //! Shared Steam Library UI primitives: flat dark surfaces, 6px controls, Red Hat type.
 
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::Disableable;
 use gpui_kit::prelude::*;
@@ -49,39 +48,6 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
         .line_height(px(20.))
         .font_weight(theme::W_600)
         .text_color(theme::text_primary())
-        .child(text.into())
-}
-
-pub fn item_title(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(14.))
-        .line_height(px(20.))
-        .font_weight(theme::W_500)
-        .text_color(theme::text_primary())
-        .child(text.into())
-}
-
-pub fn body_text(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(14.))
-        .line_height(px(22.))
-        .text_color(theme::body_text())
-        .child(text.into())
-}
-
-pub fn muted_text(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(13.))
-        .line_height(px(20.))
-        .text_color(theme::text_muted())
-        .child(text.into())
-}
-
-pub fn meta_text(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(12.))
-        .line_height(px(16.))
-        .text_color(theme::text_muted())
         .child(text.into())
 }
 
@@ -132,12 +98,6 @@ pub const BTN_SM: ButtonSize = ButtonSize {
     padding_x: 14.,
     text_size: 13.,
 };
-pub const BTN_LG: ButtonSize = ButtonSize {
-    height: 40.,
-    padding_x: 24.,
-    text_size: 14.,
-};
-
 pub fn button_styled(
     id: impl Into<ElementId>,
     kind: ButtonKind,
@@ -218,15 +178,6 @@ pub fn button_sm(
     button_styled(id, kind, None, label.into(), BTN_SM, true)
 }
 
-pub fn button_enabled(
-    id: impl Into<ElementId>,
-    kind: ButtonKind,
-    label: impl Into<SharedString>,
-    enabled: bool,
-) -> Stateful<Div> {
-    button_styled(id, kind, None, label.into(), BTN_MD, enabled)
-}
-
 pub fn button_sm_enabled(
     id: impl Into<ElementId>,
     kind: ButtonKind,
@@ -234,62 +185,6 @@ pub fn button_sm_enabled(
     enabled: bool,
 ) -> Stateful<Div> {
     button_styled(id, kind, None, label.into(), BTN_SM, enabled)
-}
-
-pub fn action_button(
-    id: impl Into<ElementId>,
-    kind: ButtonKind,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let b = button_styled(id, kind, None, label.into(), BTN_MD, enabled);
-    if enabled {
-        b.on_click(on_click)
-    } else {
-        b
-    }
-}
-
-pub fn action_button_sm(
-    id: impl Into<ElementId>,
-    kind: ButtonKind,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let b = button_styled(id, kind, None, label.into(), BTN_SM, enabled);
-    if enabled {
-        b.on_click(on_click)
-    } else {
-        b
-    }
-}
-
-pub fn icon_action_button(
-    id: impl Into<ElementId>,
-    kind: ButtonKind,
-    ic: Icon,
-    label: impl Into<SharedString>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    button_styled(id, kind, Some(ic), label.into(), BTN_MD, true).on_click(on_click)
-}
-
-pub fn icon_button_sm(
-    id: impl Into<ElementId>,
-    kind: ButtonKind,
-    ic: Icon,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let b = button_styled(id, kind, Some(ic), label.into(), BTN_SM, enabled);
-    if enabled {
-        b.on_click(on_click)
-    } else {
-        b
-    }
 }
 
 /// Square 32×32 flat icon button used in headers and toolbars.
@@ -327,31 +222,6 @@ pub fn icon_flat(
                 Hsla::from(theme::text_muted())
             },
         ))
-}
-
-/// Flat text link in accent colour (or muted/given colour).
-pub fn link_text(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    color: impl Into<Hsla>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .h(px(30.))
-        .px(px(10.))
-        .rounded(px(theme::R_SM))
-        .cursor_pointer()
-        .whitespace_nowrap()
-        .text_size(px(13.))
-        .font_weight(theme::W_500)
-        .text_color(color.into())
-        .hover(|s| s.bg(theme::nav_hover()))
-        .on_click(on_click)
-        .child(label.into())
 }
 
 pub fn toggle(id: impl Into<ElementId>, on: bool, disabled: bool) -> Stateful<Div> {
@@ -419,32 +289,6 @@ pub fn checkbox_small(
         .when(!disabled, |d| d.cursor_pointer().on_click(on_click))
         .when(checked, |d| {
             d.child(icon(Icon::Check, px(14.), theme::on_accent()))
-        })
-}
-
-pub fn radio(
-    id: impl Into<ElementId>,
-    selected: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(16.))
-        .rounded_full()
-        .border_1()
-        .border_color(if selected {
-            theme::accent().into()
-        } else {
-            theme::border_hsla()
-        })
-        .cursor_pointer()
-        .on_click(on_click)
-        .when(selected, |d| {
-            d.child(div().size(px(8.)).rounded_full().bg(theme::accent()))
         })
 }
 
@@ -600,15 +444,6 @@ pub fn input_surface() -> Div {
         .text_color(theme::text_primary())
 }
 
-pub fn new_input(
-    window: &mut Window,
-    cx: &mut App,
-    value: &str,
-    placeholder: &str,
-) -> Entity<InputState> {
-    new_input_with_mask(window, cx, value, placeholder, false)
-}
-
 pub fn new_input_with_mask(
     window: &mut Window,
     cx: &mut App,
@@ -640,25 +475,6 @@ pub fn new_textarea(
         s.set_value(value, window, cx);
         s
     })
-}
-
-pub fn on_commit<V: 'static>(
-    input: &Entity<InputState>,
-    window: &mut Window,
-    cx: &mut Context<V>,
-    on_commit: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
-) {
-    cx.subscribe_in(
-        input,
-        window,
-        move |this, state, ev: &InputEvent, window, cx| {
-            if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                let value = state.read(cx).value().trim().to_string();
-                on_commit(this, value, window, cx);
-            }
-        },
-    )
-    .detach();
 }
 
 pub fn input_box(input: &Entity<InputState>, disabled: bool) -> Div {
@@ -739,10 +555,6 @@ pub fn code_textarea(state: &Entity<TextareaState>) -> Div {
 // ---------------------------------------------------------------------------
 // Banners, progress, dividers, rows
 // ---------------------------------------------------------------------------
-
-pub fn divider() -> Div {
-    div().h(px(1.)).w_full().bg(theme::line_color())
-}
 
 pub fn banner(text: impl Into<SharedString>, fg: Rgba, bg: Hsla, border: Hsla) -> Div {
     let text: SharedString = text.into();
@@ -869,48 +681,6 @@ pub fn switch_row(
         .child(toggle(SharedString::from(format!("{id}-sw")), on, false))
 }
 
-pub fn setting_row(
-    title: impl Into<SharedString>,
-    description: Option<String>,
-    right: impl IntoElement,
-) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.))
-        .w_full()
-        .min_h(px(60.))
-        .py(px(8.))
-        .border_t_1()
-        .border_color(theme::line_hsla())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .flex_1()
-                .min_w(px(240.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .text_color(theme::text_primary())
-                        .child(title.into()),
-                )
-                .when_some(description, |d, desc| {
-                    d.child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(theme::text_muted())
-                            .child(desc),
-                    )
-                }),
-        )
-        .child(div().flex_none().child(right))
-}
-
 // ---------------------------------------------------------------------------
 // Dialogs & overlays
 // ---------------------------------------------------------------------------
@@ -1012,15 +782,4 @@ pub fn dialog_sheet(
     )
     .with_priority(30)
     .into_any_element()
-}
-
-pub fn dialog(
-    id: SharedString,
-    title: impl Into<SharedString>,
-    width: f32,
-    body: AnyElement,
-    footer: Option<AnyElement>,
-    on_close: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    dialog_sheet(id, title, width, body, footer, on_close, true)
 }

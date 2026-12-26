@@ -160,7 +160,7 @@ impl AppView {
         };
         let query = search.trim().to_lowercase();
         let mut games = self.controller.manage.games.clone();
-        games.sort_by(|a, b| b.modified.cmp(&a.modified));
+        games.sort_by_key(|a| std::cmp::Reverse(a.modified));
         if !query.is_empty() {
             games.retain(|g| {
                 g.name.to_lowercase().contains(&query) || g.app_id.to_string().contains(&query)

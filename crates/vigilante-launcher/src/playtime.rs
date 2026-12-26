@@ -156,7 +156,7 @@ fn tokens(s: &str) -> Vec<Token> {
     out
 }
 
-fn token_text<'a>(s: &'a str, t: Token) -> &'a str {
+fn token_text(s: &str, t: Token) -> &str {
     &s[t.start..(t.start + t.length).min(s.len())]
 }
 
@@ -181,8 +181,10 @@ fn find_block(s: &str, path: &[&str]) -> Option<(usize, usize)> {
                 }
             }
             '}' => {
-                if open_pos.is_some() && matches_path(&stack, path) {
-                    return Some((open_pos.unwrap(), t.start));
+                if let Some(open) = open_pos {
+                    if matches_path(&stack, path) {
+                        return Some((open, t.start));
+                    }
                 }
                 stack.pop();
                 pending = None;

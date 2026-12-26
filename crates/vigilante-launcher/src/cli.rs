@@ -9,7 +9,6 @@ use crate::downloads::{DownloadManager, JobSpec};
 use crate::freebooter;
 use crate::installer::LuaInstaller;
 use crate::lua;
-use crate::models::DownloadStatus;
 use crate::sources;
 use crate::steam;
 use crate::vault::LuaVault;
@@ -1070,11 +1069,6 @@ async fn cmd_update_check(core: &AppCore) -> Result<(), String> {
         None => return Err("No release published yet, or GitHub could not be reached.".into()),
     }
     Ok(())
-}
-
-#[allow(dead_code)]
-fn _status_debug(s: DownloadStatus) -> &'static str {
-    s.as_str()
 }
 
 async fn cmd_depot_download(core: &AppCore, args: &[String]) -> Result<(), String> {

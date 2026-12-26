@@ -61,15 +61,12 @@ pub fn persist_state(
             if before.as_deref() == Some(key.as_slice()) {
                 continue;
             }
-            match crate::windows_support::write_depot_key(*depot_id, key) {
-                Ok(()) => {
-                    if before.is_some() {
-                        report.depot_keys_updated += 1;
-                    } else {
-                        report.depot_keys_added += 1;
-                    }
+            if crate::windows_support::write_depot_key(*depot_id, key).is_ok() {
+                if before.is_some() {
+                    report.depot_keys_updated += 1;
+                } else {
+                    report.depot_keys_added += 1;
                 }
-                Err(_) => {}
             }
         }
     }

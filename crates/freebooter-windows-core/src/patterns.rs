@@ -7,7 +7,7 @@
 //! a tie-breaker for an exactly-matching DLL hash.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use freebooter_core::win64_patterns as wp;
@@ -68,10 +68,6 @@ impl ModuleImage {
         })
     }
 
-    pub fn contains(&self, addr: usize) -> bool {
-        addr >= self.base && addr < self.base.saturating_add(self.size)
-    }
-
     pub unsafe fn find_matches(&self, signature: &str) -> Vec<usize> {
         let Some(pattern) = parse_signature(signature) else {
             return Vec::new();
@@ -127,13 +123,12 @@ fn scan_bytes(bytes: &[u8], pattern: &[Option<u8>]) -> Option<usize> {
         window
             .iter()
             .zip(pattern)
-            .all(|(actual, expected)| expected.is_none_or(|expected| *actual == expected))
+            .all(|(actual, expected)| expected.map_or(true, |expected| *actual == expected))
     })
 }
 
 #[derive(Debug, Clone)]
 pub struct OnlinePattern {
-    pub name: String,
     pub rva: u32,
     pub sig: String,
 }
@@ -233,8 +228,7 @@ impl PatternResolver {
                 .and_then(|v| v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")))
                 .and_then(|v| u32::from_str_radix(v, 16).ok())
                 .unwrap_or(0);
-            self.online
-                .insert(name.clone(), OnlinePattern { name, rva, sig });
+            self.online.insert(name, OnlinePattern { rva, sig });
         }
         !self.online.is_empty()
     }
@@ -325,13 +319,4 @@ fn sha256_file(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     let digest = Sha256::digest(&bytes);
     Some(hex::encode(digest))
-}
-
-#[allow(dead_code)]
-pub fn candidate_cache_paths(sha256: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(dir) = freebooter_core::config::pattern_cache_dir() {
-        out.push(dir.join(format!("{sha256}.toml")));
-    }
-    out
 }

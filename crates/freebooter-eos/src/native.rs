@@ -20,18 +20,14 @@ const EOS_SUCCESS: EosResult = 0;
 const EOS_UNEXPECTED_ERROR: EosResult = 1;
 const EOS_INVALID_USER: EosResult = 3;
 const EOS_DUPLICATE_NOT_ALLOWED: EosResult = 24;
-#[allow(dead_code)]
+#[cfg(test)]
 const EOS_CONNECT_EXTERNAL_TOKEN_VALIDATION_FAILED: EosResult = 7000;
 const EOS_AUTH_LOGIN_API_LATEST: i32 = 3;
-#[allow(dead_code)]
-const EOS_AUTH_CREDENTIALS_API_LATEST: i32 = 4;
 const EOS_AUTH_COPY_ID_TOKEN_API_LATEST: i32 = 1;
 const EOS_CONNECT_LOGIN_API_LATEST: i32 = 2;
 const EOS_CONNECT_CREDENTIALS_API_LATEST: i32 = 1;
 const EOS_CONNECT_CREATE_USER_API_LATEST: i32 = 1;
 const EOS_CONNECT_CREATE_DEVICE_ID_API_LATEST: i32 = 1;
-#[allow(dead_code)]
-const EOS_CONNECT_USER_LOGIN_INFO_API_LATEST: i32 = 2;
 const EOS_AS_BASIC_PROFILE: i32 = 0x1;
 const EOS_LCT_ACCOUNT_PORTAL: i32 = 6;
 const EOS_LCT_EXTERNAL_AUTH: i32 = 7;
@@ -686,7 +682,7 @@ unsafe extern "system" fn hk_eos_get_version() -> *const c_char {
     log_line("EOS_GetVersion");
     let Some(f) = original::<unsafe extern "system" fn() -> *const c_char>(&EOS_GET_VERSION_ORIG)
     else {
-        return b"unknown\0".as_ptr() as *const c_char;
+        return c"unknown".as_ptr();
     };
     f()
 }
@@ -2158,6 +2154,7 @@ fn fallback_result_name(result: EosResult) -> &'static str {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn is_eos_module_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let windows = lower.contains("eossdk-win64-shipping.dll") && !lower.contains("_o.dll");
@@ -2238,14 +2235,14 @@ fn find_eos_module() -> Option<ModuleMapping> {
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 struct MapEntry {
     start: usize,
     end: usize,
     path: String,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn parse_map_line(line: &str) -> Option<MapEntry> {
     let mut parts = line.split_whitespace();
     let range = parts.next()?;
@@ -2347,7 +2344,7 @@ impl Exports {
         }
         #[cfg(target_os = "linux")]
         {
-            return unsafe { ElfExports::parse(&module.path) }.map(Exports::Elf);
+            unsafe { ElfExports::parse(&module.path) }.map(Exports::Elf)
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -2812,8 +2809,8 @@ mod tests {
         for api_version in [3, 4] {
             let mut creds = SyntheticAuthCredentials {
                 api_version,
-                id: b"id\0".as_ptr() as *const c_char,
-                token: b"token\0".as_ptr() as *const c_char,
+                id: c"id".as_ptr(),
+                token: c"token".as_ptr(),
                 credential_type: EOS_LCT_EXTERNAL_AUTH,
                 system_auth_credentials_options: 0x1234 as *mut c_void,
                 external_type: EOS_ECT_STEAM_SESSION_TICKET,
@@ -2832,8 +2829,7 @@ mod tests {
             assert_eq!(out_options.api_version, 3);
             assert_eq!(out_options.scope_flags, EOS_AS_BASIC_PROFILE);
             assert_eq!(out_options.login_flags, 0);
-            let out_creds =
-                unsafe { &*(out_options.credentials as *const SyntheticAuthCredentials) };
+            let out_creds = unsafe { &*(out_options.credentials) };
             assert_eq!(out_creds.api_version, api_version);
             assert_eq!(out_creds.credential_type, EOS_LCT_ACCOUNT_PORTAL);
             assert!(out_creds.id.is_null());
@@ -2855,7 +2851,7 @@ mod tests {
         let creds = SyntheticAuthCredentials {
             api_version: 4,
             id: std::ptr::null(),
-            token: b"xbox-token\0".as_ptr() as *const c_char,
+            token: c"xbox-token".as_ptr(),
             credential_type: EOS_LCT_EXTERNAL_AUTH,
             system_auth_credentials_options: null_mut(),
             external_type: 8, // EOS_ECT_XBL? non-Steam provider
@@ -2886,12 +2882,8 @@ mod tests {
             );
             write_i32(storage.as_mut_ptr() as *mut c_void, 16, 0x3f);
             write_i32(creds_ptr as *mut c_void, 0, 2);
-            write_ptr(creds_ptr as *mut c_void, 8, b"id\0".as_ptr() as *mut c_void);
-            write_ptr(
-                creds_ptr as *mut c_void,
-                16,
-                b"tok\0".as_ptr() as *mut c_void,
-            );
+            write_ptr(creds_ptr as *mut c_void, 8, c"id".as_ptr() as *mut c_void);
+            write_ptr(creds_ptr as *mut c_void, 16, c"tok".as_ptr() as *mut c_void);
             write_i32(creds_ptr as *mut c_void, 24, EOS_LCT_EXTERNAL_AUTH);
             write_ptr(creds_ptr as *mut c_void, 32, 0x5678 as *mut c_void);
             // Canary right after API 2 credentials must remain untouched.
@@ -3057,7 +3049,7 @@ mod tests {
 
         let creds = SyntheticConnectCredentials {
             api_version: EOS_CONNECT_CREDENTIALS_API_LATEST,
-            token: b"steam-ticket\0".as_ptr() as *const c_char,
+            token: c"steam-ticket".as_ptr(),
             r#type: EOS_ECT_STEAM_SESSION_TICKET,
         };
         let opts = SyntheticConnectLoginOptions {
@@ -3105,10 +3097,10 @@ mod tests {
     fn force_account_portal_legacy_api1_rewrites_credentials_without_padding_fields() {
         let mut creds = SyntheticAuthCredentials {
             api_version: 1,
-            id: b"id\0".as_ptr() as *const c_char,
-            token: b"tok\0".as_ptr() as *const c_char,
+            id: c"id".as_ptr(),
+            token: c"tok".as_ptr(),
             credential_type: EOS_LCT_EXTERNAL_AUTH,
-            system_auth_credentials_options: 0 as *mut c_void,
+            system_auth_credentials_options: std::ptr::null_mut::<c_void>(),
             external_type: 0,
         };
         let mut options = SyntheticAuthLoginOptions {
@@ -3272,7 +3264,7 @@ mod tests {
 
         let creds = SyntheticConnectCredentials {
             api_version: EOS_CONNECT_CREDENTIALS_API_LATEST,
-            token: b"steam-ticket\0".as_ptr() as *const c_char,
+            token: c"steam-ticket".as_ptr(),
             r#type: EOS_ECT_STEAM_SESSION_TICKET,
         };
         let opts = SyntheticConnectLoginOptions {
@@ -3392,7 +3384,7 @@ mod tests {
 
         let creds = SyntheticConnectCredentials {
             api_version: EOS_CONNECT_CREDENTIALS_API_LATEST,
-            token: b"steam-ticket\0".as_ptr() as *const c_char,
+            token: c"steam-ticket".as_ptr(),
             r#type: EOS_ECT_STEAM_SESSION_TICKET,
         };
         let opts = SyntheticConnectLoginOptions {

@@ -841,10 +841,12 @@ impl HardwareAppIdService {
 // SteamDepotInfo
 // ---------------------------------------------------------------------------
 
+type DepotCache = Arc<Mutex<HashMap<i64, (Option<AppDepotInfo>, Instant)>>>;
+
 #[derive(Clone)]
 pub struct SteamDepotInfo {
     http: reqwest::Client,
-    cache: Arc<Mutex<HashMap<i64, (Option<AppDepotInfo>, Instant)>>>,
+    cache: DepotCache,
 }
 
 impl SteamDepotInfo {

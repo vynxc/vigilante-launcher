@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(target_arch = "x86_64")]
+use std::sync::Arc;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+#[cfg(target_arch = "x86_64")]
 use freebooter_core::cloud;
 use freebooter_core::config;
 use freebooter_core::hot_reload::apply_lua_file_change;
@@ -18,7 +21,9 @@ use freebooter_core::launch_fix::{
     find_eos_sdk_dll, game_id_app_id, plan_spawn_process_ids, rewrite_spacewar_compat_env,
     EOS_LAUNCH_ENV, SPACEWAR_APP_ID, STEAM_IDENTITY_KEYS,
 };
-use freebooter_core::linux_resolve::{self, ModuleMaps, ModuleRange};
+#[cfg(target_arch = "x86_64")]
+use freebooter_core::linux_resolve::ModuleRange;
+use freebooter_core::linux_resolve::{self, ModuleMaps};
 use freebooter_core::steam_adapter::{self, DepotEntry};
 use freebooter_core::steam_persistence;
 use freebooter_core::steamstub;
@@ -34,13 +39,21 @@ static HUBCAP_PRECACHE_STARTED: AtomicBool = AtomicBool::new(false);
 static STEAMSTUB_SWEEP_STARTED: AtomicBool = AtomicBool::new(false);
 static STEAM_APP_HOOK_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 static STEAM_APP_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_arch = "x86_64")]
 static CLOUD_HOOK_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_arch = "x86_64")]
 static CLOUD_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_arch = "x86_64")]
 static CLOUD_ORIG_SLOT5: OnceLock<usize> = OnceLock::new();
+#[cfg(target_arch = "x86_64")]
 static CLOUD_ORIG_SLOT7: OnceLock<usize> = OnceLock::new();
+#[cfg(target_arch = "x86_64")]
 static CLOUD_ORIG_SLOT8: OnceLock<usize> = OnceLock::new();
+#[cfg(target_arch = "x86_64")]
 static CLOUD_PARSE_FN: OnceLock<usize> = OnceLock::new();
+#[cfg(target_arch = "x86_64")]
 static CLOUD_SERIALIZE_FN: OnceLock<usize> = OnceLock::new();
+#[cfg(target_arch = "x86_64")]
 static CLOUD_LOCAL: OnceLock<Arc<cloud::LocalCloud>> = OnceLock::new();
 static EVENT_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static APP_HOOKS: OnceLock<Mutex<Vec<InstalledDetour>>> = OnceLock::new();
@@ -155,8 +168,9 @@ struct CUtlVectorDepotEntry {
     m_size: i32,
 }
 
-#[allow(dead_code)]
-struct InstalledDetour(retour::RawDetour);
+struct InstalledDetour {
+    _detour: retour::RawDetour,
+}
 
 // SAFETY: the detour handle is only kept alive in a Mutex-protected registry and
 // is not operated on concurrently after installation.
@@ -905,7 +919,7 @@ fn install_detour(
             APP_HOOKS
                 .get_or_init(|| Mutex::new(Vec::new()))
                 .lock()
-                .map(|mut hooks| hooks.push(InstalledDetour(detour)))
+                .map(|mut hooks| hooks.push(InstalledDetour { _detour: detour }))
                 .ok();
             write_event(&serde_json::json!({
                 "event": "freebooter_app_hook_installed",
@@ -1104,6 +1118,7 @@ unsafe extern "C" fn hk_get_subscribed_apps(
 #[cfg(target_arch = "x86_64")]
 const CLOUD_RTTI_SIG: &str = "33 30 43 43 6C 69 65 6E 74 55 6E 69 66 69 65 64 53 65 72 76 69 63 65 54 72 61 6E 73 70 6F 72 74 00";
 
+#[cfg(target_arch = "x86_64")]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum CloudRoute {
     Local,
@@ -1111,6 +1126,7 @@ enum CloudRoute {
     PassThrough,
 }
 
+#[cfg(target_arch = "x86_64")]
 fn cloud_method_route(method: &str) -> CloudRoute {
     match method {
         "Cloud.GetAppFileChangelist#1"
@@ -1335,7 +1351,7 @@ unsafe fn cloud_with_writable<R>(addr: usize, len: usize, f: impl FnOnce() -> R)
 }
 
 #[cfg(target_arch = "x86_64")]
-fn cloud_module_bytes<'a>(ranges: &'a [ModuleRange], addr: usize, len: usize) -> Option<&'a [u8]> {
+fn cloud_module_bytes(ranges: &[ModuleRange], addr: usize, len: usize) -> Option<&[u8]> {
     let end = addr.checked_add(len)?;
     for range in ranges {
         if addr >= range.start && end <= range.end {
@@ -1388,9 +1404,7 @@ fn cloud_discover_codec(ranges: &[ModuleRange], slot5: usize) -> Option<(usize, 
     let rel_bytes = cloud_module_bytes(ranges, call_addr + 1, 4)?;
     let rel = i32::from_le_bytes(rel_bytes.try_into().ok()?) as i64;
     let parse_fn = (call_addr as i64 + 5 + rel) as usize;
-    if cloud_module_bytes(ranges, parse_fn, 8).is_none() {
-        return None;
-    }
+    cloud_module_bytes(ranges, parse_fn, 8)?;
 
     let ser_pat = parse_signature("48 8B 74 24 10 48 89 DF E8")?;
     let idx = scan_bytes(code, &ser_pat)?;
@@ -1407,9 +1421,7 @@ fn cloud_discover_codec(ranges: &[ModuleRange], slot5: usize) -> Option<(usize, 
     let rel_bytes = cloud_module_bytes(ranges, call_addr + 1, 4)?;
     let rel = i32::from_le_bytes(rel_bytes.try_into().ok()?) as i64;
     let serialize_fn = (call_addr as i64 + 5 + rel) as usize;
-    if cloud_module_bytes(ranges, serialize_fn, 8).is_none() {
-        return None;
-    }
+    cloud_module_bytes(ranges, serialize_fn, 8)?;
     Some((parse_fn, serialize_fn))
 }
 
@@ -1539,9 +1551,7 @@ fn try_install_cloud_hooks(ranges: &[ModuleRange], attempt: usize) -> bool {
 
 fn spawn_steam_cloud_hook_installer() {
     #[cfg(not(target_arch = "x86_64"))]
-    {
-        return;
-    }
+    {}
     #[cfg(target_arch = "x86_64")]
     {
         if CLOUD_HOOK_THREAD_STARTED.swap(true, Ordering::Relaxed) {
@@ -1618,7 +1628,7 @@ fn find_user_app_info_object() -> Option<usize> {
             continue;
         };
         let len = end.saturating_sub(start);
-        if len < 8 || len > 512 * 1024 * 1024 {
+        if !(8..=512 * 1024 * 1024).contains(&len) {
             continue;
         }
         if let Some(found) = safe_find_in_range(&mem, start, len, &needle) {
@@ -2675,12 +2685,14 @@ unsafe fn patch_app_ownership(info: *mut CAppOwnershipInfo) {
     (*info).site_license = false;
 }
 
+#[cfg(target_arch = "x86_64")]
 fn steamclient_readable_ranges() -> Vec<ModuleRange> {
     ModuleMaps::from_proc_maps("steamclient.so")
         .map(|maps| maps.readable)
         .unwrap_or_default()
 }
 
+#[cfg(target_arch = "x86_64")]
 fn scan_entry_signature(ranges: &[ModuleRange], signature: &str) -> Option<usize> {
     let pattern = parse_signature(signature)?;
     for range in ranges {
@@ -2697,6 +2709,7 @@ fn scan_entry_signature(ranges: &[ModuleRange], signature: &str) -> Option<usize
     None
 }
 
+#[cfg(target_arch = "x86_64")]
 fn parse_signature(signature: &str) -> Option<Vec<Option<u8>>> {
     signature
         .split_ascii_whitespace()
@@ -2710,6 +2723,7 @@ fn parse_signature(signature: &str) -> Option<Vec<Option<u8>>> {
         .collect()
 }
 
+#[cfg(target_arch = "x86_64")]
 fn scan_bytes(bytes: &[u8], pattern: &[Option<u8>]) -> Option<usize> {
     if pattern.is_empty() || bytes.len() < pattern.len() {
         return None;
@@ -2718,7 +2732,7 @@ fn scan_bytes(bytes: &[u8], pattern: &[Option<u8>]) -> Option<usize> {
         window
             .iter()
             .zip(pattern)
-            .all(|(actual, expected)| expected.is_none_or(|expected| *actual == expected))
+            .all(|(actual, expected)| expected.map_or(true, |expected| *actual == expected))
     })
 }
 
@@ -3133,6 +3147,12 @@ unsafe fn process_spawn(
     on_next(pid, path_or_file, file_actions, attrp, argv_ptr, envp_ptr)
 }
 
+/// Execve interceptor used to rewrite managed-game launches.
+///
+/// # Safety
+///
+/// `filename`, `argv`, and `envp` must be valid NUL-terminated C strings and
+/// pointer arrays for the duration of the call, following the POSIX contract.
 #[no_mangle]
 pub unsafe extern "C" fn execve(
     filename: *const c_char,
@@ -3145,6 +3165,12 @@ pub unsafe extern "C" fn execve(
     process_exec(filename, argv, envp, |f, a, e| next(f, a, e))
 }
 
+/// Execv interceptor used to rewrite managed-game launches.
+///
+/// # Safety
+///
+/// `filename` must be a valid NUL-terminated C string and `argv` a valid
+/// NULL-terminated pointer array for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn execv(filename: *const c_char, argv: *const *const c_char) -> c_int {
     extern "C" {
@@ -3159,6 +3185,12 @@ pub unsafe extern "C" fn execv(filename: *const c_char, argv: *const *const c_ch
     })
 }
 
+/// Execvp interceptor used to rewrite managed-game launches.
+///
+/// # Safety
+///
+/// `filename` must be a valid NUL-terminated C string and `argv` a valid
+/// NULL-terminated pointer array for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn execvp(filename: *const c_char, argv: *const *const c_char) -> c_int {
     extern "C" {
@@ -3181,6 +3213,12 @@ pub unsafe extern "C" fn execvp(filename: *const c_char, argv: *const *const c_c
     })
 }
 
+/// Execvpe interceptor used to rewrite managed-game launches.
+///
+/// # Safety
+///
+/// `filename`, `argv`, and `envp` must be valid NUL-terminated C strings and
+/// pointer arrays for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn execvpe(
     filename: *const c_char,
@@ -3193,6 +3231,12 @@ pub unsafe extern "C" fn execvpe(
     process_exec(filename, argv, envp, |f, a, e| next(f, a, e))
 }
 
+/// Posix_spawn interceptor used to rewrite managed-game launches.
+///
+/// # Safety
+///
+/// All pointer arguments must satisfy the POSIX `posix_spawn` contract for the
+/// duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn posix_spawn(
     pid: *mut libc::pid_t,
@@ -3216,6 +3260,12 @@ pub unsafe extern "C" fn posix_spawn(
     )
 }
 
+/// Posix_spawnp interceptor used to rewrite managed-game launches.
+///
+/// # Safety
+///
+/// All pointer arguments must satisfy the POSIX `posix_spawnp` contract for the
+/// duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn posix_spawnp(
     pid: *mut libc::pid_t,
@@ -3247,7 +3297,7 @@ fn real_execve() -> Option<ExecveFn> {
     if addr == 0 {
         None
     } else {
-        Some(unsafe { std::mem::transmute(addr) })
+        Some(unsafe { std::mem::transmute::<usize, ExecveFn>(addr) })
     }
 }
 
@@ -3259,7 +3309,7 @@ fn real_execvp() -> Option<ExecvpFn> {
     if addr == 0 {
         None
     } else {
-        Some(unsafe { std::mem::transmute(addr) })
+        Some(unsafe { std::mem::transmute::<usize, ExecvpFn>(addr) })
     }
 }
 
@@ -3271,7 +3321,7 @@ fn real_execvpe() -> Option<ExecvpeFn> {
     if addr == 0 {
         None
     } else {
-        Some(unsafe { std::mem::transmute(addr) })
+        Some(unsafe { std::mem::transmute::<usize, ExecvpeFn>(addr) })
     }
 }
 
@@ -3283,7 +3333,7 @@ fn real_posix_spawn() -> Option<PosixSpawnFn> {
     if addr == 0 {
         None
     } else {
-        Some(unsafe { std::mem::transmute(addr) })
+        Some(unsafe { std::mem::transmute::<usize, PosixSpawnFn>(addr) })
     }
 }
 
@@ -3295,7 +3345,7 @@ fn real_posix_spawnp() -> Option<PosixSpawnFn> {
     if addr == 0 {
         None
     } else {
-        Some(unsafe { std::mem::transmute(addr) })
+        Some(unsafe { std::mem::transmute::<usize, PosixSpawnFn>(addr) })
     }
 }
 
@@ -3372,10 +3422,9 @@ struct ChildLaunchRewrite {
 /// written by the injector while Steam is already running; rewriting the
 /// launch-client command/env makes the mapped tool effective immediately
 /// without a Steam restart. Existing user choices in config.vdf win.
-fn rewrite_compat_tool_for_launch(
-    args: &[String],
-    env: &[String],
-) -> Option<(Vec<String>, Vec<String>, u32, String, String)> {
+type CompatToolRewrite = (Vec<String>, Vec<String>, u32, String, String);
+
+fn rewrite_compat_tool_for_launch(args: &[String], env: &[String]) -> Option<CompatToolRewrite> {
     let command_text = args.join(" ");
     if !command_text.contains("SteamLaunch") {
         return None;

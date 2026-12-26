@@ -2,7 +2,7 @@
 //! `ManifestJobFactory` and `HttpFileDownloader`.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::oneshot;
@@ -127,7 +127,7 @@ pub struct DownloadManager {
 impl DownloadManager {
     pub fn new(core: AppCore) -> Self {
         let mut history = core.cache.download_history();
-        history.sort_by(|a, b| b.completed_at_ms.cmp(&a.completed_at_ms));
+        history.sort_by_key(|a| std::cmp::Reverse(a.completed_at_ms));
         Self {
             core,
             state: Arc::new(Mutex::new(QueueState {
@@ -659,6 +659,7 @@ impl DownloadManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_manifest(
         &self,
         id: &str,
@@ -933,6 +934,7 @@ impl DownloadManager {
         .await;
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_denuvo_manifest(
         &self,
         id: &str,
@@ -974,6 +976,7 @@ impl DownloadManager {
         .await;
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_denuvo_fix(
         &self,
         id: &str,
@@ -1304,6 +1307,3 @@ pub fn source_discord_url(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-
-#[allow(dead_code)]
-fn _unused_helpers(_: &Path, _: &PathBuf) {}

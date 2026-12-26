@@ -136,7 +136,7 @@ impl CacheService {
     }
     pub fn save_download_history(&self, records: Vec<crate::models::DownloadHistoryRecord>) {
         let mut r = records;
-        r.sort_by(|a, b| b.completed_at_ms.cmp(&a.completed_at_ms));
+        r.sort_by_key(|a| std::cmp::Reverse(a.completed_at_ms));
         r.truncate(100);
         self.mutate(|c| c.download_history = r);
     }

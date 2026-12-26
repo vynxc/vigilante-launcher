@@ -9,7 +9,6 @@ pub mod launch_fix;
 pub mod linux_resolve;
 pub mod lua;
 pub mod manifest;
-pub mod platform;
 pub mod requestcode;
 pub mod runtime;
 pub mod spacewar;

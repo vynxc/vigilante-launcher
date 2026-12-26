@@ -41,8 +41,14 @@ static STEAMSTUB_SWEEP_STARTED: AtomicBool = AtomicBool::new(false);
 static EVENT_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static CORE_INIT_STARTED: AtomicBool = AtomicBool::new(false);
 
+/// Windows DLL entry point.
+///
+/// # Safety
+///
+/// Called by the Windows loader with a valid module handle; it must not be
+/// invoked directly.
 #[no_mangle]
-pub extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
+pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
     const DLL_PROCESS_ATTACH: u32 = 1;
     if reason == DLL_PROCESS_ATTACH {
         unsafe {
@@ -204,7 +210,7 @@ fn initialize(module: HMODULE) {
     if CORE_INIT_STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    hooks::set_core_module(module as *mut c_void);
+    hooks::set_core_module(module);
     let steam_dir = resolve_steam_dir(module);
     if let Some(dir) = steam_dir.as_ref() {
         if std::env::var_os("FREEBOOTER_STEAM_DIR").is_none() {

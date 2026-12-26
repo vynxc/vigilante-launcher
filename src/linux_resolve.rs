@@ -17,6 +17,7 @@
 //! hooking an arbitrary function. The full research/verification record lives
 //! in `docs/signature-research.md`.
 
+#[cfg(target_arch = "x86_64")]
 use std::collections::HashMap;
 use std::fs;
 use std::slice;
@@ -930,6 +931,7 @@ impl ResolvedHook {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
     fn from_rtti(result: Option<(usize, &str)>, fallback: Option<SignatureResult>) -> Self {
         if let Some((addr, strategy)) = result {
             return Self {

@@ -281,7 +281,7 @@ mod tests {
     fn parses_manifest_metadata_section() {
         let mut meta = Vec::new();
         for (field, value) in [(1u32, 1234u64), (2, 5678), (4, 0), (5, 4096)] {
-            encode_varint(((field << 3) | 0) as u64, &mut meta);
+            encode_varint((field << 3) as u64, &mut meta);
             encode_varint(value, &mut meta);
         }
         let mut data = section(0x1111_2222, b"skip");

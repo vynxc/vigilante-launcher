@@ -22,13 +22,13 @@ cbc = { version = "0.1.2", features = ["alloc"] }
 chrono = { version = "0.4.44", features = ["serde"] }
 dirs = "6.0.0"
 freebooter-core = { path = "../.." }
+steamstub-drm = { path = "../steamstub-drm" }
 gpui-kit = "=0.7.1"
 futures-util = "0.3.32"
 hex = "0.4.3"
 hmac = "0.12"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = "0.2"
-log = "0.4"
 notify = "8.2.0"
 open = "5.4.0"
 percent-encoding = "2.3.2"
@@ -40,9 +40,7 @@ serde_json = "1.0.149"
 sha1 = "0.10.6"
 sha2 = "0.10.9"
 smallvec = "1"
-thiserror = "2"
 tokio = { version = "1.50.0", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "process", "sync", "time", "signal"] }
-tokio-tungstenite = "0.29.0"
 tokio-util = "0.7"
 url = "2.5.8"
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }

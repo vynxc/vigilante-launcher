@@ -86,7 +86,7 @@ impl Controller {
                     path,
                 })
                 .collect();
-            items.sort_by(|a, b| b.modified.cmp(&a.modified));
+            items.sort_by_key(|a| std::cmp::Reverse(a.modified));
             let count = items.len();
             let recent: Vec<LuaTile> = items.into_iter().take(8).collect();
             Box::new(move |app: &mut Controller| {
@@ -141,7 +141,7 @@ impl Controller {
                     path,
                 })
                 .collect();
-            games.sort_by(|a, b| b.modified.cmp(&a.modified));
+            games.sort_by_key(|a| std::cmp::Reverse(a.modified));
             let root = core.valid_steam_root();
             let mut metas: HashMap<i64, GameMeta> = HashMap::new();
             for g in &games {
@@ -904,11 +904,7 @@ impl Controller {
             } else {
                 false
             };
-            let hubcap_stats = core.settings.hubcap_api_key().and_then(|key| {
-                // Reuse the badge already computed by the registry; only fetch
-                // stats directly when needed for the hubcap counter display.
-                Some(key)
-            });
+            let hubcap_stats = core.settings.hubcap_api_key();
             let _ = hubcap_stats;
             let source_rows: Vec<SourceRowView> =
                 rows.into_iter().map(SourceRowView::from_check).collect();

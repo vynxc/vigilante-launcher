@@ -17,6 +17,8 @@ use serde_json::Value;
 use crate::settings::SettingsService;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+type DnsCache = Arc<Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>>;
+type ResolveFuture = Pin<Box<dyn Future<Output = Result<Addrs, BoxError>> + Send>>;
 
 const DOH_ENDPOINT: &str = "https://1.1.1.1/dns-query";
 
@@ -24,7 +26,7 @@ const DOH_ENDPOINT: &str = "https://1.1.1.1/dns-query";
 pub struct DohDnsResolver {
     settings: SettingsService,
     http: reqwest::Client,
-    cache: Arc<Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>>,
+    cache: DnsCache,
 }
 
 impl DohDnsResolver {
@@ -56,7 +58,7 @@ fn should_bypass(host: &str) -> bool {
 }
 
 fn box_err(msg: impl Into<String>) -> BoxError {
-    Box::new(std::io::Error::new(std::io::ErrorKind::Other, msg.into()))
+    Box::new(std::io::Error::other(msg.into()))
 }
 
 async fn resolve_system(host: &str) -> Vec<IpAddr> {
@@ -74,11 +76,7 @@ async fn resolve_system(host: &str) -> Vec<IpAddr> {
     }
 }
 
-async fn resolve_doh(
-    http: &reqwest::Client,
-    cache: &Arc<Mutex<HashMap<String, (Vec<IpAddr>, Instant)>>>,
-    host: &str,
-) -> Vec<IpAddr> {
+async fn resolve_doh(http: &reqwest::Client, cache: &DnsCache, host: &str) -> Vec<IpAddr> {
     if let Ok(cache) = cache.lock() {
         if let Some((ips, expires)) = cache.get(host) {
             if Instant::now() < *expires {
@@ -152,41 +150,39 @@ impl Resolve for DohDnsResolver {
         let settings = self.settings.clone();
         let http = self.http.clone();
         let cache = self.cache.clone();
-        let fut: Pin<Box<dyn Future<Output = Result<Addrs, BoxError>> + Send>> =
-            Box::pin(async move {
-                if should_bypass(&host) {
-                    let ips = resolve_system(&host).await;
-                    let addrs: Vec<SocketAddr> =
-                        ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect();
-                    return Ok(Box::new(addrs.into_iter()) as Addrs);
-                }
-                let mode = settings.dns_mode();
-                let ips: Vec<IpAddr> = match mode.as_str() {
-                    "Never" => resolve_system(&host).await,
-                    "Always" => {
-                        let doh = resolve_doh(&http, &cache, &host).await;
-                        if doh.is_empty() {
-                            resolve_system(&host).await
-                        } else {
-                            doh
-                        }
-                    }
-                    _ => {
-                        let system = resolve_system(&host).await;
-                        if system.is_empty() {
-                            resolve_doh(&http, &cache, &host).await
-                        } else {
-                            system
-                        }
-                    }
-                };
-                if ips.is_empty() {
-                    return Err(box_err(format!("could not resolve {host}")));
-                }
+        let fut: ResolveFuture = Box::pin(async move {
+            if should_bypass(&host) {
+                let ips = resolve_system(&host).await;
                 let addrs: Vec<SocketAddr> =
                     ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect();
-                Ok(Box::new(addrs.into_iter()) as Addrs)
-            });
+                return Ok(Box::new(addrs.into_iter()) as Addrs);
+            }
+            let mode = settings.dns_mode();
+            let ips: Vec<IpAddr> = match mode.as_str() {
+                "Never" => resolve_system(&host).await,
+                "Always" => {
+                    let doh = resolve_doh(&http, &cache, &host).await;
+                    if doh.is_empty() {
+                        resolve_system(&host).await
+                    } else {
+                        doh
+                    }
+                }
+                _ => {
+                    let system = resolve_system(&host).await;
+                    if system.is_empty() {
+                        resolve_doh(&http, &cache, &host).await
+                    } else {
+                        system
+                    }
+                }
+            };
+            if ips.is_empty() {
+                return Err(box_err(format!("could not resolve {host}")));
+            }
+            let addrs: Vec<SocketAddr> = ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect();
+            Ok(Box::new(addrs.into_iter()) as Addrs)
+        });
         fut
     }
 }

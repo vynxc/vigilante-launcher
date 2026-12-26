@@ -6,6 +6,13 @@ pub struct Detour {
 }
 
 impl Detour {
+    /// Install an inline detour from `target` to `replacement`.
+    ///
+    /// # Safety
+    ///
+    /// `target` must point to executable code whose first instructions are safe
+    /// to relocate, and `replacement` must use the same ABI and signature as
+    /// the function at `target`.
     pub unsafe fn install(target: usize, replacement: usize) -> Result<Self, String> {
         if target == 0 || replacement == 0 {
             return Err("invalid detour target/replacement".to_string());

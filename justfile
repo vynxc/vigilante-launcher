@@ -4,10 +4,12 @@ fmt:
     cargo fmt --all --check
 
 lint:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --target x86_64-pc-windows-gnu --workspace --exclude freebooter-injector --all-targets -- -D warnings
+    cargo clippy --target i686-unknown-linux-gnu -p freebooter-injector --all-targets -- -D warnings
 
 test:
-    cargo test --all-targets
+    cargo test --workspace --all-targets
 
 build-vigilante-launcher:
     cargo build --release -p vigilante-launcher
@@ -19,8 +21,8 @@ build-linux-i686:
     cargo build --release --target i686-unknown-linux-gnu -p freebooter-injector
 
 check-windows:
-    cargo check --target x86_64-pc-windows-gnu
-    cargo check --target i686-pc-windows-gnu
+    cargo check --target x86_64-pc-windows-gnu --workspace --exclude freebooter-injector
+    cargo check --target i686-pc-windows-gnu -p freebooter-core
 
 smoke-steam:
     cargo run --bin freebooterctl -- steam-probe
@@ -39,21 +41,23 @@ verify-live-steam log="":
 
 smoke-injector:
     tmp="$(mktemp -d)"; \
-    mkdir -p "$tmp/steam/depotcache" "$tmp/lua"; \
+    mkdir -p "$tmp/steam/depotcache" "$tmp/lua" "$tmp/config" "$tmp/bin"; \
     printf 'abcdefgh' > "$tmp/steam/depotcache/100_12345.manifest"; \
     printf 'setManifestid(100, "12345", "678")\n' > "$tmp/lua/test.lua"; \
+    cp /bin/true "$tmp/bin/steam"; \
     cargo build -p freebooter-injector; \
-    FREEBOOTER_EVENT_LOG="$tmp/events.jsonl" FREEBOOTER_LUA_DIR="$tmp/lua" FREEBOOTER_STEAM_DIR="$tmp/steam" LD_PRELOAD="$PWD/target/debug/libfreebooter_injector.so" /bin/true; \
+    FREEBOOTER_EVENT_LOG="$tmp/events.jsonl" FREEBOOTER_CONFIG_DIR="$tmp/config" FREEBOOTER_LUA_DIR="$tmp/lua" FREEBOOTER_STEAM_DIR="$tmp/steam" LD_PRELOAD="$PWD/target/debug/libfreebooter_injector.so" "$tmp/bin/steam"; \
     cargo run --bin freebooterctl -- verify-event-log "$tmp/events.jsonl"
 
 smoke-hot-reload:
     tmp="$(mktemp -d)"; \
-    mkdir -p "$tmp/steam/depotcache" "$tmp/lua"; \
+    mkdir -p "$tmp/steam/depotcache" "$tmp/lua" "$tmp/config" "$tmp/bin"; \
     printf 'abcdefgh' > "$tmp/steam/depotcache/100_12345.manifest"; \
     printf 'setManifestid(100, "12345", "678")\n' > "$tmp/lua/test.lua"; \
     cargo build --bin freebooter-preload-smoke; \
     cargo build -p freebooter-injector; \
-    FREEBOOTER_EVENT_LOG="$tmp/events.jsonl" FREEBOOTER_LUA_DIR="$tmp/lua" FREEBOOTER_STEAM_DIR="$tmp/steam" FREEBOOTER_PRELOAD_SMOKE_SLEEP_MS=3500 LD_PRELOAD="$PWD/target/debug/libfreebooter_injector.so" "$PWD/target/debug/freebooter-preload-smoke" & \
+    cp "$PWD/target/debug/freebooter-preload-smoke" "$tmp/bin/steam"; \
+    FREEBOOTER_EVENT_LOG="$tmp/events.jsonl" FREEBOOTER_CONFIG_DIR="$tmp/config" FREEBOOTER_LUA_DIR="$tmp/lua" FREEBOOTER_STEAM_DIR="$tmp/steam" FREEBOOTER_PRELOAD_SMOKE_SLEEP_MS=3500 LD_PRELOAD="$PWD/target/debug/libfreebooter_injector.so" "$tmp/bin/steam" & \
     pid="$!"; \
     sleep 1; \
     printf 'setManifestid(100, "12345", "999")\n' > "$tmp/lua/test.lua"; \
@@ -64,12 +68,13 @@ smoke-hot-reload:
 
 smoke-injector-i686:
     tmp="$(mktemp -d)"; \
-    mkdir -p "$tmp/steam/depotcache" "$tmp/config/lua"; \
+    mkdir -p "$tmp/steam/depotcache" "$tmp/config/lua" "$tmp/bin"; \
     printf 'abcdefgh' > "$tmp/steam/depotcache/100_12345.manifest"; \
     printf 'setManifestid(100, "12345", "678")\n' > "$tmp/config/lua/test.lua"; \
     cargo build --release --target i686-unknown-linux-gnu --bin freebooter-preload-smoke; \
     cargo build --release --target i686-unknown-linux-gnu -p freebooter-injector; \
-    FREEBOOTER_EVENT_LOG="$tmp/events.jsonl" FREEBOOTER_CONFIG_DIR="$tmp/config" FREEBOOTER_STEAM_DIR="$tmp/steam" LD_PRELOAD="$PWD/target/i686-unknown-linux-gnu/release/libfreebooter_injector.so" "$PWD/target/i686-unknown-linux-gnu/release/freebooter-preload-smoke"; \
+    cp "$PWD/target/i686-unknown-linux-gnu/release/freebooter-preload-smoke" "$tmp/bin/steam"; \
+    FREEBOOTER_EVENT_LOG="$tmp/events.jsonl" FREEBOOTER_CONFIG_DIR="$tmp/config" FREEBOOTER_STEAM_DIR="$tmp/steam" LD_PRELOAD="$PWD/target/i686-unknown-linux-gnu/release/libfreebooter_injector.so" "$tmp/bin/steam"; \
     cargo run --bin freebooterctl -- verify-event-log "$tmp/events.jsonl"; \
     grep -q '"arch":"i686"' "$tmp/events.jsonl"; \
     grep -q '"config_loaded":true' "$tmp/events.jsonl"; \

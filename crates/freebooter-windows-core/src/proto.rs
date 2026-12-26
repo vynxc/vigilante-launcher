@@ -21,6 +21,9 @@ const EMSG_SERVICE_METHOD_CALL_FROM_CLIENT: u32 = 151;
 const PROTO_FLAG: u32 = 0x8000_0000;
 const MANIFEST_JOB_NAME: &str = "ContentServerDirectory.GetManifestRequestCode#1";
 
+/// Older Steam builds put `m_pubData` at +0x08. Newer builds (seen in
+/// Steam build `1797911173`) insert 8 extra bytes before the same fields, so
+/// the field view sits 8 bytes into the raw packet object.
 #[repr(C)]
 pub struct CNetPacket {
     pub connection: u32,
@@ -32,18 +35,62 @@ pub struct CNetPacket {
     pub next: *mut CNetPacket,
 }
 
+const NEW_PACKET_FIELD_BIAS: usize = 8;
+const MAX_INCOMING_PACKET: u32 = 64 * 1024 * 1024;
+
+unsafe fn is_readable(address: *const u8, size: usize) -> bool {
+    if address.is_null() || size == 0 {
+        return false;
+    }
+    let begin = address as usize;
+    let Some(end) = begin.checked_add(size) else {
+        return false;
+    };
+    let mut cursor = begin;
+    while cursor < end {
+        use windows_sys::Win32::System::Memory::{
+            VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS,
+        };
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let written = unsafe {
+            VirtualQuery(
+                cursor as *const std::ffi::c_void,
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if written == 0
+            || info.State != MEM_COMMIT
+            || info.Protect & (PAGE_NOACCESS | PAGE_GUARD) != 0
+            || info.RegionSize == 0
+        {
+            return false;
+        }
+        let region_end = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        if region_end <= cursor {
+            return false;
+        }
+        cursor = region_end;
+    }
+    true
+}
+
+/// Returns the field view for a raw `CNetPacket*`. The qword at +0x08 is the
+/// readable data pointer in the old layout and a small sentinel (observed
+/// `0xffffffff`) in the new layout, so readability distinguishes them safely.
+unsafe fn packet_fields(raw: *mut CNetPacket) -> *mut CNetPacket {
+    let second_qword = unsafe { *((raw as *const usize).add(1)) };
+    if unsafe { is_readable(second_qword as *const u8, 1) } {
+        raw
+    } else {
+        unsafe { (raw as *mut u8).add(NEW_PACKET_FIELD_BIAS) as *mut CNetPacket }
+    }
+}
+
+#[derive(Default)]
 struct PacketPool {
     slots: Vec<Box<[u8]>>,
     next: usize,
-}
-
-impl Default for PacketPool {
-    fn default() -> Self {
-        Self {
-            slots: Vec::new(),
-            next: 0,
-        }
-    }
 }
 
 impl PacketPool {
@@ -229,7 +276,7 @@ fn field_fixed64(bytes: &[u8], field: u64) -> Option<u64> {
     ))
 }
 
-fn field_bytes<'a>(bytes: &'a [u8], field: u64) -> Option<&'a [u8]> {
+fn field_bytes(bytes: &[u8], field: u64) -> Option<&[u8]> {
     let fields = parse_fields(bytes);
     let f = fields
         .into_iter()
@@ -254,7 +301,7 @@ fn replace_varint_field(bytes: &[u8], field: u64, value: u64) -> Vec<u8> {
         out.extend_from_slice(&bytes[f.start..f.end]);
     }
     let mut key = Vec::new();
-    write_varint(&mut key, (field << 3) | 0);
+    write_varint(&mut key, field << 3);
     out.extend_from_slice(&key);
     write_varint(&mut out, value);
     out
@@ -262,7 +309,7 @@ fn replace_varint_field(bytes: &[u8], field: u64, value: u64) -> Vec<u8> {
 
 fn encode_varint_field(field: u64, value: u64) -> Vec<u8> {
     let mut out = Vec::new();
-    write_varint(&mut out, (field << 3) | 0);
+    write_varint(&mut out, field << 3);
     write_varint(&mut out, value);
     out
 }
@@ -423,26 +470,34 @@ pub unsafe extern "system" fn hk_build_and_async_send_frame(
 
 pub unsafe extern "system" fn hk_recv_pkt(
     this: *mut std::ffi::c_void,
-    packet: *mut CNetPacket,
+    raw_packet: *mut CNetPacket,
 ) -> *mut std::ffi::c_void {
-    if packet.is_null() {
-        return match crate::hooks::original_fn::<
+    let call_original = |raw: *mut CNetPacket| -> *mut std::ffi::c_void {
+        match crate::hooks::original_fn::<
             unsafe extern "system" fn(
                 *mut std::ffi::c_void,
                 *mut CNetPacket,
             ) -> *mut std::ffi::c_void,
         >(&crate::hooks::RECV_PKT_TRAMP)
         {
-            Some(original) => original(this, packet),
+            Some(original) => unsafe { original(this, raw) },
             None => std::ptr::null_mut(),
-        };
+        }
+    };
+    if raw_packet.is_null() {
+        return call_original(raw_packet);
     }
-    handle_recv(packet);
-    match crate::hooks::original_fn::<
-        unsafe extern "system" fn(*mut std::ffi::c_void, *mut CNetPacket) -> *mut std::ffi::c_void,
-    >(&crate::hooks::RECV_PKT_TRAMP)
-    {
-        Some(original) => original(this, packet),
-        None => std::ptr::null_mut(),
+    if unsafe { is_readable(raw_packet as *const u8, std::mem::size_of::<CNetPacket>()) } {
+        let fields = unsafe { packet_fields(raw_packet) };
+        if unsafe { is_readable(fields as *const u8, std::mem::size_of::<CNetPacket>()) } {
+            let (data, len) = unsafe { ((*fields).data, (*fields).data_len) };
+            if !data.is_null()
+                && (8..=MAX_INCOMING_PACKET).contains(&len)
+                && unsafe { is_readable(data, len as usize) }
+            {
+                unsafe { handle_recv(fields) };
+            }
+        }
     }
+    call_original(raw_packet)
 }

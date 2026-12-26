@@ -39,7 +39,9 @@ static CREATE_PROCESS_A_ORIG: AtomicUsize = AtomicUsize::new(0);
 static CREATE_PROCESS_AS_USER_A_ORIG: AtomicUsize = AtomicUsize::new(0);
 static PROPAGATION_INSTALLED: AtomicBool = AtomicBool::new(false);
 static MODULE_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-struct SendDetour(Detour);
+struct SendDetour {
+    _detour: Detour,
+}
 unsafe impl Send for SendDetour {}
 static DETOURS: OnceLock<std::sync::Mutex<Vec<SendDetour>>> = OnceLock::new();
 
@@ -130,7 +132,7 @@ fn inject_self(process: *mut c_void, path: &Path) -> bool {
     let load_library = if kernel32.is_null() {
         None
     } else {
-        unsafe { GetProcAddress(kernel32, b"LoadLibraryW\0".as_ptr()) }
+        unsafe { GetProcAddress(kernel32, c"LoadLibraryW".as_ptr().cast()) }
     };
     let mut injected = false;
     if let Some(load_library) = load_library {
@@ -232,7 +234,7 @@ unsafe fn spawn_and_propagate(call: CreationCall, original: usize) -> i32 {
     };
     if ok != 0 && !call.process_information.is_null() {
         let pi = unsafe { &*call.process_information };
-        let injected = inject_self(pi.hProcess as *mut c_void, path);
+        let injected = inject_self(pi.hProcess, path);
         // Keep diagnostics bounded and useful; this DLL is only loaded into
         // game processes.
         if !injected {
@@ -336,7 +338,7 @@ unsafe extern "system" fn hk_create_process_as_user_w(
     };
     if ok != 0 && !process_information.is_null() {
         let pi = unsafe { &*process_information };
-        let _ = inject_self(pi.hProcess as *mut c_void, path);
+        let _ = inject_self(pi.hProcess, path);
         if added_suspended && !pi.hThread.is_null() {
             unsafe {
                 ResumeThread(pi.hThread);
@@ -445,7 +447,7 @@ unsafe fn spawn_and_propagate_a(call: CreationCallA, original: usize) -> i32 {
     };
     if ok != 0 && !call.process_information.is_null() {
         let pi = unsafe { &*call.process_information };
-        let injected = inject_self(pi.hProcess as *mut c_void, path);
+        let injected = inject_self(pi.hProcess, path);
         if !injected {
             freebooter_eos::log(
                 "EOS payload propagation skipped/failed for ANSI CreateProcess target (32-bit or injection error)",
@@ -546,7 +548,7 @@ unsafe extern "system" fn hk_create_process_as_user_a(
     };
     if ok != 0 && !process_information.is_null() {
         let pi = unsafe { &*process_information };
-        let _ = inject_self(pi.hProcess as *mut c_void, path);
+        let _ = inject_self(pi.hProcess, path);
         if added_suspended && !pi.hThread.is_null() {
             unsafe {
                 ResumeThread(pi.hThread);
@@ -566,7 +568,7 @@ fn install_propagation() {
         return;
     }
     let mut installed = 0usize;
-    let create_w = unsafe { GetProcAddress(kernel32, b"CreateProcessW\0".as_ptr()) };
+    let create_w = unsafe { GetProcAddress(kernel32, c"CreateProcessW".as_ptr().cast()) };
     if let Some(target) = create_w {
         match unsafe { Detour::install(target as usize, hk_create_process_w as *const () as usize) }
         {
@@ -575,7 +577,7 @@ fn install_propagation() {
                 DETOURS
                     .get_or_init(|| std::sync::Mutex::new(Vec::new()))
                     .lock()
-                    .map(|mut hooks| hooks.push(SendDetour(detour)))
+                    .map(|mut hooks| hooks.push(SendDetour { _detour: detour }))
                     .ok();
                 installed += 1;
             }
@@ -584,7 +586,8 @@ fn install_propagation() {
             }
         }
     }
-    let create_as_user = unsafe { GetProcAddress(kernel32, b"CreateProcessAsUserW\0".as_ptr()) };
+    let create_as_user =
+        unsafe { GetProcAddress(kernel32, c"CreateProcessAsUserW".as_ptr().cast()) };
     if let Some(target) = create_as_user {
         match unsafe {
             Detour::install(
@@ -597,7 +600,7 @@ fn install_propagation() {
                 DETOURS
                     .get_or_init(|| std::sync::Mutex::new(Vec::new()))
                     .lock()
-                    .map(|mut hooks| hooks.push(SendDetour(detour)))
+                    .map(|mut hooks| hooks.push(SendDetour { _detour: detour }))
                     .ok();
                 installed += 1;
             }
@@ -606,7 +609,7 @@ fn install_propagation() {
             )),
         }
     }
-    let create_a = unsafe { GetProcAddress(kernel32, b"CreateProcessA\0".as_ptr()) };
+    let create_a = unsafe { GetProcAddress(kernel32, c"CreateProcessA".as_ptr().cast()) };
     if let Some(target) = create_a {
         match unsafe { Detour::install(target as usize, hk_create_process_a as *const () as usize) }
         {
@@ -615,7 +618,7 @@ fn install_propagation() {
                 DETOURS
                     .get_or_init(|| std::sync::Mutex::new(Vec::new()))
                     .lock()
-                    .map(|mut hooks| hooks.push(SendDetour(detour)))
+                    .map(|mut hooks| hooks.push(SendDetour { _detour: detour }))
                     .ok();
                 installed += 1;
             }
@@ -624,7 +627,8 @@ fn install_propagation() {
             }
         }
     }
-    let create_as_user_a = unsafe { GetProcAddress(kernel32, b"CreateProcessAsUserA\0".as_ptr()) };
+    let create_as_user_a =
+        unsafe { GetProcAddress(kernel32, c"CreateProcessAsUserA".as_ptr().cast()) };
     if let Some(target) = create_as_user_a {
         match unsafe {
             Detour::install(
@@ -637,7 +641,7 @@ fn install_propagation() {
                 DETOURS
                     .get_or_init(|| std::sync::Mutex::new(Vec::new()))
                     .lock()
-                    .map(|mut hooks| hooks.push(SendDetour(detour)))
+                    .map(|mut hooks| hooks.push(SendDetour { _detour: detour }))
                     .ok();
                 installed += 1;
             }
@@ -658,11 +662,17 @@ unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
     0
 }
 
+/// Windows DLL entry point.
+///
+/// # Safety
+///
+/// Called by the Windows loader with a valid module handle; it must not be
+/// invoked directly.
 #[no_mangle]
-pub extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
+pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
     const DLL_PROCESS_ATTACH: u32 = 1;
     if reason == DLL_PROCESS_ATTACH {
-        MODULE_HANDLE.store(module as *mut c_void, Ordering::Release);
+        MODULE_HANDLE.store(module, Ordering::Release);
         unsafe {
             DisableThreadLibraryCalls(module);
             let _ = CreateThread(

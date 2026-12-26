@@ -532,9 +532,7 @@ impl Controller {
             .collect();
 
         match self.manage.selected_sort.as_str() {
-            "Name (A-Z)" => {
-                filtered.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            }
+            "Name (A-Z)" => filtered.sort_by_key(|a| a.name.to_lowercase()),
             "Release date (newest)" => filtered.sort_by(|a, b| {
                 let da = self
                     .core
@@ -574,7 +572,7 @@ impl Controller {
                     .and_then(|d| d.reviews);
                 rb.cmp(&ra)
             }),
-            _ => filtered.sort_by(|a, b| b.modified.cmp(&a.modified)),
+            _ => filtered.sort_by_key(|a| std::cmp::Reverse(a.modified)),
         }
 
         let total = filtered.len();
@@ -583,7 +581,7 @@ impl Controller {
         } else {
             self.manage.page_size as usize
         };
-        let total_pages = ((total + page_size - 1) / page_size).max(1);
+        let total_pages = total.div_ceil(page_size).max(1);
         if self.manage.page >= total_pages {
             self.manage.page = total_pages - 1;
         }
