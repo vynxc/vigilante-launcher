@@ -51,6 +51,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         "stats-set" => cmd_stats_set(&core, &args[2..]),
         "ach-set" => cmd_ach_set(&core, &args[2..]),
         "github" => cmd_github(&core, &args[2..]).await,
+        "providers" => cmd_providers(&core, &args[2..]).await,
         "update-check" => cmd_update_check(&core).await,
         other => Err(format!("Unknown command: {other}. Try `luatools help`.")),
     };
@@ -87,6 +88,7 @@ Usage:\n\
   luatools stats-set <appid> <api_name> <value>\n\
   luatools ach-set <appid> <api_name> <true|false>\n\
   luatools github status|token <token>|device|clear  GitHub API authentication\n\
+  luatools providers status|ryuu <key>|depotbox <key>|steamtools <token>|steamtools-pair|clear\n\
   luatools update-check            Check GitHub for a newer Vigilante Launcher release\n",
         config::APP_VERSION
     );
@@ -556,8 +558,14 @@ async fn cmd_add(core: &AppCore, args: &[String]) -> Result<(), String> {
             None => return Err(format!("unknown source: {name}")),
         }
     } else {
-        let available: Vec<&sources::SourceCheckRow> =
-            rows.iter().filter(|r| r.can_download()).collect();
+        let can_auth = !core.auth.is_guest();
+        let available: Vec<&sources::SourceCheckRow> = rows
+            .iter()
+            .filter(|r| {
+                r.can_download()
+                    && (!matches!(r.kind, sources::SourceKind::LuaToolsApi) || can_auth)
+            })
+            .collect();
         match available.first() {
             Some(row) => (*row).clone(),
             None => {
@@ -766,7 +774,7 @@ fn cmd_vault(core: &AppCore, args: &[String]) -> Result<(), String> {
 async fn cmd_fixes(core: &AppCore, args: &[String]) -> Result<(), String> {
     let raw = args.first().ok_or("usage: luatools fixes <appid>")?;
     let id = appid_from_input(raw).ok_or("invalid app id")?;
-    match core.api.get_denuvo_fixes(&id.to_string()).await {
+    match crate::providers::fetch_fixes(core, &id.to_string()).await {
         Some(resp) => {
             println!(
                 "{} ({}): {} fix(es)",
@@ -776,8 +784,19 @@ async fn cmd_fixes(core: &AppCore, args: &[String]) -> Result<(), String> {
             );
             for fix in resp.fixes {
                 println!(
-                    "  {}  {}  manifest={} fix={}",
-                    fix.id, fix.title, fix.has_manifest, fix.has_fix
+                    "  {}  {}  manifest={} fix={}{}{}",
+                    fix.id,
+                    fix.title,
+                    fix.has_manifest,
+                    fix.has_fix,
+                    fix.source
+                        .as_deref()
+                        .map(|s| format!("  source={s}"))
+                        .unwrap_or_default(),
+                    fix.size
+                        .as_deref()
+                        .map(|s| format!("  size={s}"))
+                        .unwrap_or_default()
                 );
                 if let Some(desc) = fix.description {
                     if !desc.trim().is_empty() {
@@ -789,6 +808,156 @@ async fn cmd_fixes(core: &AppCore, args: &[String]) -> Result<(), String> {
         None => println!("No fixes available for {id}."),
     }
     Ok(())
+}
+
+async fn cmd_providers(core: &AppCore, args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("status");
+    let http = crate::providers::http_client();
+    match sub {
+        "status" => {
+            println!(
+                "ryuu: {}",
+                match core.settings.ryuu_api_key() {
+                    Some(key) => match crate::providers::validate_ryuu_key(&http, &key).await {
+                        Ok(account) => format!("connected as @{} (key saved)", account.username),
+                        Err(err) => format!("key saved but invalid: {err}"),
+                    },
+                    None => "not configured (public manifest downloads still work)".into(),
+                }
+            );
+            println!(
+                "walftech: {}",
+                if crate::providers::walftech_check(&http, "440").await {
+                    "available (public PoW gate)"
+                } else {
+                    "unavailable"
+                }
+            );
+            println!(
+                "depotbox: {}",
+                match core.settings.depotbox_api_key() {
+                    Some(key) => match crate::providers::validate_depotbox_key(&http, &key).await {
+                        Ok(status) => format!("{status} (key saved)"),
+                        Err(err) => format!("key saved but invalid: {err}"),
+                    },
+                    None => "not configured (needs a DepotBox API key)".into(),
+                }
+            );
+            println!(
+                "steamtools: {}",
+                match core.settings.steamtools_token() {
+                    Some(token) =>
+                        match crate::providers::validate_steamtools_token(&http, &token).await {
+                            Ok(account) => format!(
+                                "connected as @{}{} (session saved)",
+                                account.username,
+                                if account.premium { " · premium" } else { "" }
+                            ),
+                            Err(err) => format!("session saved but invalid: {err}"),
+                        },
+                    None => "not connected (run `luatools providers steamtools-pair`)".into(),
+                }
+            );
+            println!(
+                "fixes: lua.tools{} + Ryuu + SkyFix",
+                if core.auth.is_signed_in() {
+                    ""
+                } else {
+                    " (public listings)"
+                }
+            );
+            Ok(())
+        }
+        "ryuu" => {
+            let key = args
+                .get(1)
+                .ok_or("usage: luatools providers ryuu <key|clear>")?;
+            if matches!(key.as_str(), "clear" | "delete" | "remove") {
+                core.settings.set_ryuu_api_key(None);
+                println!("Ryuu API key cleared.");
+                return Ok(());
+            }
+            let account = crate::providers::validate_ryuu_key(&http, key).await?;
+            core.settings.set_ryuu_api_key(Some(key.clone()));
+            println!("Connected Ryuu as @{} (key saved)", account.username);
+            Ok(())
+        }
+        "depotbox" => {
+            let key = args
+                .get(1)
+                .ok_or("usage: luatools providers depotbox <key|clear>")?;
+            if matches!(key.as_str(), "clear" | "delete" | "remove") {
+                core.settings.set_depotbox_api_key(None);
+                println!("DepotBox API key cleared.");
+                return Ok(());
+            }
+            let status = crate::providers::validate_depotbox_key(&http, key).await?;
+            core.settings.set_depotbox_api_key(Some(key.clone()));
+            println!("{status} (key saved)");
+            Ok(())
+        }
+        "steamtools" => {
+            let token = args
+                .get(1)
+                .ok_or("usage: luatools providers steamtools <token|clear>")?;
+            if matches!(token.as_str(), "clear" | "delete" | "remove") {
+                core.settings.set_steamtools_token(None);
+                println!("SteamTools session cleared.");
+                return Ok(());
+            }
+            let account = crate::providers::validate_steamtools_token(&http, token).await?;
+            core.settings.set_steamtools_token(Some(token.clone()));
+            println!(
+                "Connected SteamTools as @{}{} (session saved)",
+                account.username,
+                if account.premium { " · premium" } else { "" }
+            );
+            Ok(())
+        }
+        "steamtools-pair" => {
+            let pair = crate::providers::pair_begin(&http).await?;
+            println!(
+                "Open https://manilua.steamtools.app/login and enter code: {}",
+                pair.code
+            );
+            println!("(or use `/login {}` in the SteamTools Discord)", pair.code);
+            println!(
+                "Waiting up to {} seconds for confirmation…",
+                pair.expires_in_ms / 1000
+            );
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_millis(pair.expires_in_ms);
+            loop {
+                match crate::providers::pair_status(&http, &pair.request_id).await? {
+                    Some((token, account)) => {
+                        core.settings.set_steamtools_token(Some(token));
+                        println!(
+                            "Connected SteamTools as @{}{} (session saved)",
+                            account.username,
+                            if account.premium { " · premium" } else { "" }
+                        );
+                        return Ok(());
+                    }
+                    None => {
+                        if std::time::Instant::now() >= deadline {
+                            return Err("SteamTools login code expired.".into());
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                }
+            }
+        }
+        "clear" => {
+            core.settings.set_ryuu_api_key(None);
+            core.settings.set_depotbox_api_key(None);
+            core.settings.set_steamtools_token(None);
+            println!("Ryuu, DepotBox and SteamTools provider credentials cleared.");
+            Ok(())
+        }
+        other => Err(format!(
+            "Unknown providers command: {other}. Try `luatools providers status`."
+        )),
+    }
 }
 
 async fn cmd_github(core: &AppCore, args: &[String]) -> Result<(), String> {

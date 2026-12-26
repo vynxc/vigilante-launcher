@@ -47,6 +47,18 @@ impl AppView {
         let github_status = self.controller.settings.github_status.clone();
         let github_error = self.controller.settings.github_error.clone();
         let github_saved = self.controller.core.settings.github_token().is_some();
+        let ryuu_input_value = self.controller.settings.ryuu_key_input.clone();
+        let ryuu_status = self.controller.settings.ryuu_status.clone();
+        let ryuu_error = self.controller.settings.ryuu_error.clone();
+        let ryuu_saved = self.controller.core.settings.ryuu_api_key().is_some();
+        let depotbox_input_value = self.controller.settings.depotbox_key_input.clone();
+        let depotbox_status = self.controller.settings.depotbox_status.clone();
+        let depotbox_error = self.controller.settings.depotbox_error.clone();
+        let depotbox_saved = self.controller.core.settings.depotbox_api_key().is_some();
+        let steamtools_input_value = self.controller.settings.steamtools_token_input.clone();
+        let steamtools_status = self.controller.settings.steamtools_status.clone();
+        let steamtools_error = self.controller.settings.steamtools_error.clone();
+        let steamtools_saved = self.controller.core.settings.steamtools_token().is_some();
         let update_status = self.controller.settings.update_status.clone();
         let cache_bytes = self.controller.cache_size_bytes();
         let cache_loc = self.controller.cache_location();
@@ -83,6 +95,27 @@ impl AppView {
             "settings_github",
             &github_input_value,
             "Paste a GitHub token (ghp_… or github_pat_…)",
+            window,
+            cx,
+        );
+        let ryuu_input = self.bound_input(
+            "settings_ryuu",
+            &ryuu_input_value,
+            "Paste a Ryuu API key",
+            window,
+            cx,
+        );
+        let depotbox_input = self.bound_input(
+            "settings_depotbox",
+            &depotbox_input_value,
+            "Paste a DepotBox API key (dpb_live_…)",
+            window,
+            cx,
+        );
+        let steamtools_input = self.bound_input(
+            "settings_steamtools",
+            &steamtools_input_value,
+            "Paste a SteamTools session token",
             window,
             cx,
         );
@@ -271,6 +304,175 @@ impl AppView {
                             .line_height(px(18.))
                             .text_color(theme::text_muted())
                             .child("If your DNS provider blocks a source or GitHub, the app can look up addresses through Cloudflare (1.1.1.1) instead of your system resolver. Automatic only switches after your normal DNS fails."),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt(px(36.))
+                    .child(section_title("Manifest providers"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(theme::line_hsla())
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(theme::text_primary())
+                                    .child("Ryuu API key"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(theme::text_muted())
+                                    .child("Optional. Links your generator.ryuu.lol account for tool/fix features. Public Ryuu manifest downloads work without a key."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().flex_1().min_w_0().child(ryuu_input))
+                                    .child(
+                                        button_sm("settings-ryuu-save", ButtonKind::Outline, "Save")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.controller.validate_ryuu_key();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(ryuu_saved, |d| {
+                                        d.child(
+                                            button_sm("settings-ryuu-clear", ButtonKind::Danger, "Clear")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.controller.clear_ryuu_key();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    }),
+                            )
+                            .when_some(ryuu_status, |d, s| {
+                                d.child(div().text_size(px(12.)).text_color(theme::success()).child(s))
+                            })
+                            .when_some(ryuu_error, |d, e| d.child(error_banner(e))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(theme::line_hsla())
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(theme::text_primary())
+                                    .child("DepotBox API key"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(theme::text_muted())
+                                    .child("Enables DepotBox direct manifest/Lua downloads. Get a key at depotbox.lol/pricing."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().flex_1().min_w_0().child(depotbox_input))
+                                    .child(
+                                        button_sm("settings-depotbox-save", ButtonKind::Outline, "Save")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.controller.validate_depotbox_key();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(depotbox_saved, |d| {
+                                        d.child(
+                                            button_sm("settings-depotbox-clear", ButtonKind::Danger, "Clear")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.controller.clear_depotbox_key();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        button_sm("settings-depotbox-get", ButtonKind::Ghost, "Get key")
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.controller.open_url("https://depotbox.lol/pricing");
+                                            })),
+                                    ),
+                            )
+                            .when_some(depotbox_status, |d, s| {
+                                d.child(div().text_size(px(12.)).text_color(theme::success()).child(s))
+                            })
+                            .when_some(depotbox_error, |d, e| d.child(error_banner(e))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .py(px(10.))
+                            .border_t_1()
+                            .border_color(theme::line_hsla())
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(theme::text_primary())
+                                    .child("SteamTools / Manilua session"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(18.))
+                                    .text_color(theme::text_muted())
+                                    .child("Unlocks the SteamTools API and LuaVault sources through manilua.steamtools.app. Run `luatools providers steamtools-pair` for a Discord login code, or paste an existing session token."),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().flex_1().min_w_0().child(steamtools_input))
+                                    .child(
+                                        button_sm("settings-steamtools-save", ButtonKind::Outline, "Save")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.controller.validate_steamtools_token();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(steamtools_saved, |d| {
+                                        d.child(
+                                            button_sm("settings-steamtools-clear", ButtonKind::Danger, "Clear")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.controller.clear_steamtools_token();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        button_sm("settings-steamtools-open", ButtonKind::Ghost, "Open login")
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.controller.open_url("https://manilua.steamtools.app");
+                                            })),
+                                    ),
+                            )
+                            .when_some(steamtools_status, |d, s| {
+                                d.child(div().text_size(px(12.)).text_color(theme::success()).child(s))
+                            })
+                            .when_some(steamtools_error, |d, e| d.child(error_banner(e))),
                     ),
             )
             .child(

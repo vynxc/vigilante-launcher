@@ -17,6 +17,11 @@ use crate::settings::SettingsService;
 pub enum SourceKind {
     LuaToolsApi,
     Hubcap,
+    Ryuu,
+    Walftech,
+    DepotBox,
+    SteamToolsProxy,
+    LuaVaultProxy,
     HttpTemplate {
         url_template: String,
         key: Option<String>,
@@ -168,6 +173,95 @@ pub async fn check_sources(
         }
     }
 
+    // Built-in manifest providers. Ryuu is public and supersedes the legacy
+    // LuaTools backend row for "Ryuu", which now usually returns HTTP 403.
+    let http = crate::providers::http_client();
+    let depotbox_key = settings.depotbox_api_key();
+    let steamtools_token = settings.steamtools_token();
+    let ryuu_fut = crate::providers::ryuu_check(&http, appid);
+    let walftech_fut = crate::providers::walftech_check(&http, appid);
+    let depotbox_fut = async {
+        match depotbox_key.as_deref() {
+            Some(key) => crate::providers::depotbox_check(&http, key, appid).await,
+            None => false,
+        }
+    };
+    let (ryuu_ok, walftech_ok, depotbox_ok) = tokio::join!(ryuu_fut, walftech_fut, depotbox_fut);
+
+    rows.retain(|r| !r.id.eq_ignore_ascii_case("Ryuu"));
+    rows.push(SourceCheckRow {
+        id: "Ryuu".into(),
+        display_name: "Ryuu".into(),
+        discord_url: Some("https://discord.gg/manifests".into()),
+        requires_key: false,
+        status: if ryuu_ok { "available" } else { "unavailable" }.into(),
+        locked: false,
+        stats: None,
+        kind: SourceKind::Ryuu,
+    });
+    rows.push(SourceCheckRow {
+        id: "Walftech".into(),
+        display_name: "Walftech".into(),
+        discord_url: None,
+        requires_key: false,
+        status: if walftech_ok {
+            "available"
+        } else {
+            "unavailable"
+        }
+        .into(),
+        locked: false,
+        stats: None,
+        kind: SourceKind::Walftech,
+    });
+    rows.push(SourceCheckRow {
+        id: "DepotBox".into(),
+        display_name: "DepotBox".into(),
+        discord_url: Some("https://discord.gg/depotbox".into()),
+        requires_key: true,
+        status: if depotbox_key.is_some() && depotbox_ok {
+            "available"
+        } else if depotbox_key.is_some() {
+            "unavailable"
+        } else {
+            "unknown"
+        }
+        .into(),
+        locked: depotbox_key.is_none() || !depotbox_ok,
+        stats: depotbox_key.as_ref().map(|_| "API key saved".into()),
+        kind: SourceKind::DepotBox,
+    });
+    rows.push(SourceCheckRow {
+        id: "SteamTools API".into(),
+        display_name: "SteamTools API".into(),
+        discord_url: Some("https://discord.gg/steamtools".into()),
+        requires_key: true,
+        status: if steamtools_token.is_some() {
+            "available"
+        } else {
+            "unknown"
+        }
+        .into(),
+        locked: steamtools_token.is_none(),
+        stats: steamtools_token.as_ref().map(|_| "Session saved".into()),
+        kind: SourceKind::SteamToolsProxy,
+    });
+    rows.push(SourceCheckRow {
+        id: "LuaVault".into(),
+        display_name: "LuaVault".into(),
+        discord_url: None,
+        requires_key: true,
+        status: if steamtools_token.is_some() {
+            "available"
+        } else {
+            "unknown"
+        }
+        .into(),
+        locked: steamtools_token.is_none(),
+        stats: steamtools_token.as_ref().map(|_| "Session saved".into()),
+        kind: SourceKind::LuaVaultProxy,
+    });
+
     let usage = if auth.is_signed_in() {
         api.get_standard_usage().await
     } else {
@@ -200,7 +294,7 @@ pub async fn check_sources(
             rows.push(extra);
         }
     }
-    rows.sort_by_key(|r| std::cmp::Reverse(r.requires_key));
+    rows.sort_by_key(|r| r.requires_key);
     Ok(rows)
 }
 
@@ -227,6 +321,48 @@ pub async fn download_source(
                     status: None,
                 })?;
             hubcap.download_manifest(appid, &key, progress).await
+        }
+        SourceKind::Ryuu => {
+            let http = crate::providers::download_client();
+            crate::providers::ryuu_download(&http, appid, progress).await
+        }
+        SourceKind::Walftech => {
+            let http = crate::providers::download_client();
+            crate::providers::walftech_download(&http, appid, progress).await
+        }
+        SourceKind::DepotBox => {
+            let key = settings
+                .depotbox_api_key()
+                .ok_or_else(|| ServiceError::Api {
+                    message: "Set your DepotBox API key in Settings to use this source".into(),
+                    status: None,
+                })?;
+            let http = crate::providers::download_client();
+            crate::providers::depotbox_download(&http, &key, appid, progress).await
+        }
+        SourceKind::SteamToolsProxy => {
+            let token = settings
+                .steamtools_token()
+                .ok_or_else(|| ServiceError::Api {
+                    message:
+                        "Connect your SteamTools account (manilua) in Settings to use this source"
+                            .into(),
+                    status: None,
+                })?;
+            let http = crate::providers::download_client();
+            crate::providers::manilua_download(&http, &token, "steamtools", appid, progress).await
+        }
+        SourceKind::LuaVaultProxy => {
+            let token = settings
+                .steamtools_token()
+                .ok_or_else(|| ServiceError::Api {
+                    message:
+                        "Connect your SteamTools account (manilua) in Settings to use this source"
+                            .into(),
+                    status: None,
+                })?;
+            let http = crate::providers::download_client();
+            crate::providers::manilua_download(&http, &token, "luavault", appid, progress).await
         }
         SourceKind::HttpTemplate { url_template, key } => {
             let mut url = url_template
@@ -304,6 +440,30 @@ pub async fn download_by_name(
         e.id.eq_ignore_ascii_case(source_name) || e.name.eq_ignore_ascii_case(source_name)
     }) {
         let row = extra_row(&extra);
+        return download_source(api, hubcap, settings, &row, appid, game_name, progress).await;
+    }
+    let provider = source_name.trim().to_ascii_lowercase();
+    let builtin = match provider.as_str() {
+        "ryuu" | "default" => Some(SourceKind::Ryuu),
+        "walftech" | "walftechdb" | "walftechpr" => Some(SourceKind::Walftech),
+        "depotbox" => Some(SourceKind::DepotBox),
+        "steamtools" | "steamtools api" | "steamtools-api" | "manilua" => {
+            Some(SourceKind::SteamToolsProxy)
+        }
+        "luavault" | "lua vault" => Some(SourceKind::LuaVaultProxy),
+        _ => None,
+    };
+    if let Some(kind) = builtin {
+        let row = SourceCheckRow {
+            id: source_name.to_string(),
+            display_name: source_name.to_string(),
+            discord_url: None,
+            requires_key: !matches!(kind, SourceKind::Ryuu | SourceKind::Walftech),
+            status: "available".into(),
+            locked: false,
+            stats: None,
+            kind,
+        };
         return download_source(api, hubcap, settings, &row, appid, game_name, progress).await;
     }
     if needs_key

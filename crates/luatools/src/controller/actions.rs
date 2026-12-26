@@ -254,7 +254,7 @@ impl Controller {
     pub fn refresh_fix_listings(&self) {
         let core = self.core.clone();
         self.spawn(async move {
-            let res = core.api.get_denuvo_listings().await;
+            let res = crate::providers::fetch_fix_listings(&core).await;
             let cache_path = paths::metadata_cache_dir().join("fixes_listings.json");
             if let Some(r) = res.as_ref() {
                 if let Ok(text) = serde_json::to_string(r) {
@@ -297,7 +297,7 @@ impl Controller {
         self.fixes.fixes = cached.clone();
         let core = self.core.clone();
         self.spawn(async move {
-            let res = core.api.get_denuvo_fixes(&app_id.to_string()).await;
+            let res = crate::providers::fetch_fixes(&core, &app_id.to_string()).await;
             if let Some(r) = res.as_ref() {
                 if let Ok(text) = serde_json::to_string(r) {
                     let _ = paths::atomic_write_text(&cache_path, &text);
@@ -926,7 +926,13 @@ impl Controller {
                 let auto_download = fast_fetch || app.add.download_after_sources;
                 app.add.download_after_sources = false;
                 if auto_download {
-                    let chosen = app.add.sources.iter().find(|r| r.can_download()).cloned();
+                    let signed_in = app.auth.is_signed_in;
+                    let chosen = app
+                        .add
+                        .sources
+                        .iter()
+                        .find(|r| r.can_download() && (!r.requires_luatools_auth() || signed_in))
+                        .cloned();
                     match chosen {
                         Some(row) => {
                             let silent = app.add.silent_install;
@@ -1039,7 +1045,7 @@ impl Controller {
         else {
             return;
         };
-        if self.core.auth.is_guest() {
+        if fix.download_url.is_none() && self.core.auth.is_guest() {
             self.sign_in_open = true;
             self.sign_in_error = Some("Sign in with Discord to download fixes.".into());
             return;
@@ -1059,6 +1065,14 @@ impl Controller {
                 fix_id: fix.id.clone(),
                 game_name: name,
                 fallback_name: fallback,
+            }
+        } else if let Some(url) = fix.download_url.clone() {
+            JobSpec::DenuvoFixUrl {
+                app_id,
+                fix_id: fix.id.clone(),
+                game_name: name,
+                fallback_name: fallback,
+                url,
             }
         } else {
             JobSpec::DenuvoFix {

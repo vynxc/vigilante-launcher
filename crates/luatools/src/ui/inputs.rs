@@ -159,6 +159,9 @@ impl AppView {
             "settings_steam" => self.controller.settings.steam_override_input = value,
             "settings_hubcap" => self.controller.settings.hubcap_key_input = value,
             "settings_github" => self.controller.settings.github_token_input = value,
+            "settings_ryuu" => self.controller.settings.ryuu_key_input = value,
+            "settings_depotbox" => self.controller.settings.depotbox_key_input = value,
+            "settings_steamtools" => self.controller.settings.steamtools_token_input = value,
             "settings_extra_id" => self.controller.settings.extra_id = value,
             "settings_extra_name" => self.controller.settings.extra_name = value,
             "settings_extra_url" => self.controller.settings.extra_url = value,
@@ -175,6 +178,9 @@ impl AppView {
             "settings_steam" => self.controller.save_steam_override(),
             "settings_hubcap" => self.controller.validate_hubcap_key(),
             "settings_github" => self.controller.validate_github_token(),
+            "settings_ryuu" => self.controller.validate_ryuu_key(),
+            "settings_depotbox" => self.controller.validate_depotbox_key(),
+            "settings_steamtools" => self.controller.validate_steamtools_token(),
             "tools_hours" => self.controller.save_playtime_hours(),
             _ => {}
         }

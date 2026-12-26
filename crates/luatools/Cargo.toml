@@ -25,6 +25,7 @@ freebooter-core = { path = "../.." }
 gpui-kit = "=0.7.1"
 futures-util = "0.3.32"
 hex = "0.4.3"
+hmac = "0.12"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 libc = "0.2"
 log = "0.4"

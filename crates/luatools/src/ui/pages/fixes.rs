@@ -392,6 +392,23 @@ impl AppView {
                                                     .join(" · "),
                                             ),
                                     )
+                                })
+                                .when_some(fix.source.clone(), |d, source| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .font_weight(theme::W_600)
+                                            .text_color(theme::accent())
+                                            .child(source.to_uppercase()),
+                                    )
+                                })
+                                .when_some(fix.size.clone(), |d, size| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(theme::text_muted())
+                                            .child(size),
+                                    )
                                 }),
                         );
                     if let Some(desc) = &fix.description {

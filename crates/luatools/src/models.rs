@@ -280,6 +280,18 @@ pub struct DenuvoFix {
     pub fix_filename: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
+    /// Built-in provider that supplied this fix (LuaTools, Ryuu, SkyFix, …).
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Direct archive URL for provider fixes that don't use the LuaTools API.
+    #[serde(default)]
+    pub download_url: Option<String>,
+    /// Human-readable archive size when the provider supplies it.
+    #[serde(default)]
+    pub size: Option<String>,
+    /// Provider badges (Online, Bypass, Tested, …).
+    #[serde(default)]
+    pub badges: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -576,6 +588,12 @@ pub struct AppSettings {
     pub language: Option<String>,
     #[serde(rename = "HubcapApiKey", default)]
     pub hubcap_api_key: Option<String>,
+    #[serde(rename = "RyuuApiKey", default)]
+    pub ryuu_api_key: Option<String>,
+    #[serde(rename = "DepotBoxApiKey", default)]
+    pub depotbox_api_key: Option<String>,
+    #[serde(rename = "SteamToolsToken", default)]
+    pub steamtools_token: Option<String>,
     #[serde(rename = "GitHubToken", default)]
     pub github_token: Option<String>,
     #[serde(rename = "StartWithWindows", default)]

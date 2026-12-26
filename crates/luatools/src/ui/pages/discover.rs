@@ -32,8 +32,15 @@ fn source_hint(
     } else if row.needs_key && row.locked {
         match &row.kind {
             sources::SourceKind::Hubcap => "Needs an API key".into(),
+            sources::SourceKind::DepotBox => "Needs a DepotBox API key in Settings".into(),
+            sources::SourceKind::SteamToolsProxy | sources::SourceKind::LuaVaultProxy => {
+                "Connect a SteamTools session in Settings".into()
+            }
             sources::SourceKind::HttpTemplate { .. } => "Needs an API key in Sources".into(),
             sources::SourceKind::LuaToolsApi => "Sign in to LuaTools".into(),
+            sources::SourceKind::Ryuu | sources::SourceKind::Walftech => {
+                "Unavailable right now".into()
+            }
         }
     } else if row.requires_luatools_auth() && !signed_in {
         "Sign in with Discord to download".into()

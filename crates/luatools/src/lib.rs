@@ -20,6 +20,7 @@ pub mod models;
 pub mod net;
 pub mod paths;
 pub mod playtime;
+pub mod providers;
 pub mod settings;
 pub mod sources;
 pub mod steam;

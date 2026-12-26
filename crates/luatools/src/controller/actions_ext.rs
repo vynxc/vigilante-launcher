@@ -772,6 +772,112 @@ impl Controller {
         self.settings.hubcap_error = None;
     }
 
+    pub fn validate_ryuu_key(&mut self) {
+        let key = self.settings.ryuu_key_input.trim().to_string();
+        self.settings.ryuu_error = None;
+        self.settings.ryuu_status = Some("Checking API key…".into());
+        if key.is_empty() {
+            self.settings.ryuu_status = None;
+            self.settings.ryuu_error = Some("Paste a Ryuu API key first.".into());
+            return;
+        }
+        self.spawn(async move {
+            let http = crate::providers::http_client();
+            let result = crate::providers::validate_ryuu_key(&http, &key).await;
+            Box::new(move |app: &mut Controller| match result {
+                Ok(account) => {
+                    app.core.settings.set_ryuu_api_key(Some(key));
+                    app.settings.ryuu_key_input.clear();
+                    app.settings.ryuu_status = Some(format!("Connected as @{}", account.username));
+                    app.settings.ryuu_error = None;
+                }
+                Err(err) => {
+                    app.settings.ryuu_status = None;
+                    app.settings.ryuu_error = Some(err);
+                }
+            })
+        });
+    }
+
+    pub fn clear_ryuu_key(&mut self) {
+        self.settings.ryuu_key_input.clear();
+        self.core.settings.set_ryuu_api_key(None);
+        self.settings.ryuu_status = None;
+        self.settings.ryuu_error = None;
+    }
+
+    pub fn validate_depotbox_key(&mut self) {
+        let key = self.settings.depotbox_key_input.trim().to_string();
+        self.settings.depotbox_error = None;
+        self.settings.depotbox_status = Some("Checking API key…".into());
+        if key.is_empty() {
+            self.settings.depotbox_status = None;
+            self.settings.depotbox_error = Some("Paste a DepotBox API key first.".into());
+            return;
+        }
+        self.spawn(async move {
+            let http = crate::providers::http_client();
+            let result = crate::providers::validate_depotbox_key(&http, &key).await;
+            Box::new(move |app: &mut Controller| match result {
+                Ok(status) => {
+                    app.core.settings.set_depotbox_api_key(Some(key));
+                    app.settings.depotbox_key_input.clear();
+                    app.settings.depotbox_status = Some(status);
+                    app.settings.depotbox_error = None;
+                }
+                Err(err) => {
+                    app.settings.depotbox_status = None;
+                    app.settings.depotbox_error = Some(err);
+                }
+            })
+        });
+    }
+
+    pub fn clear_depotbox_key(&mut self) {
+        self.settings.depotbox_key_input.clear();
+        self.core.settings.set_depotbox_api_key(None);
+        self.settings.depotbox_status = None;
+        self.settings.depotbox_error = None;
+    }
+
+    pub fn validate_steamtools_token(&mut self) {
+        let token = self.settings.steamtools_token_input.trim().to_string();
+        self.settings.steamtools_error = None;
+        self.settings.steamtools_status = Some("Checking session…".into());
+        if token.is_empty() {
+            self.settings.steamtools_status = None;
+            self.settings.steamtools_error = Some("Paste a SteamTools session token first.".into());
+            return;
+        }
+        self.spawn(async move {
+            let http = crate::providers::http_client();
+            let result = crate::providers::validate_steamtools_token(&http, &token).await;
+            Box::new(move |app: &mut Controller| match result {
+                Ok(account) => {
+                    app.core.settings.set_steamtools_token(Some(token));
+                    app.settings.steamtools_token_input.clear();
+                    app.settings.steamtools_status = Some(format!(
+                        "Connected as @{}{}",
+                        account.username,
+                        if account.premium { " · premium" } else { "" }
+                    ));
+                    app.settings.steamtools_error = None;
+                }
+                Err(err) => {
+                    app.settings.steamtools_status = None;
+                    app.settings.steamtools_error = Some(err);
+                }
+            })
+        });
+    }
+
+    pub fn clear_steamtools_token(&mut self) {
+        self.settings.steamtools_token_input.clear();
+        self.core.settings.set_steamtools_token(None);
+        self.settings.steamtools_status = None;
+        self.settings.steamtools_error = None;
+    }
+
     pub fn add_extra_source(&mut self) {
         let id = self.settings.extra_id.trim().to_string();
         let name = self.settings.extra_name.trim().to_string();

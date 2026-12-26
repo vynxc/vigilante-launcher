@@ -65,7 +65,7 @@ impl SettingsService {
     }
 
     fn save_locked(&self, s: &AppSettings) {
-        const KEYS: [&str; 16] = [
+        const KEYS: [&str; 19] = [
             "SteamPathOverride",
             "SelectedMode",
             "AutoUpdateApps",
@@ -75,6 +75,9 @@ impl SettingsService {
             "BuildsPageSize",
             "Language",
             "HubcapApiKey",
+            "RyuuApiKey",
+            "DepotBoxApiKey",
+            "SteamToolsToken",
             "GitHubToken",
             "StartWithWindows",
             "MinimizeToTray",
@@ -175,6 +178,45 @@ impl SettingsService {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         self.mutate(|s| s.hubcap_api_key = v);
+    }
+
+    pub fn ryuu_api_key(&self) -> Option<String> {
+        self.snapshot()
+            .ryuu_api_key
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+    pub fn set_ryuu_api_key(&self, value: Option<String>) {
+        let v = value
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.mutate(|s| s.ryuu_api_key = v);
+    }
+
+    pub fn depotbox_api_key(&self) -> Option<String> {
+        self.snapshot()
+            .depotbox_api_key
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+    pub fn set_depotbox_api_key(&self, value: Option<String>) {
+        let v = value
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.mutate(|s| s.depotbox_api_key = v);
+    }
+
+    pub fn steamtools_token(&self) -> Option<String> {
+        self.snapshot()
+            .steamtools_token
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+    pub fn set_steamtools_token(&self, value: Option<String>) {
+        let v = value
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self.mutate(|s| s.steamtools_token = v);
     }
 
     pub fn github_token(&self) -> Option<String> {

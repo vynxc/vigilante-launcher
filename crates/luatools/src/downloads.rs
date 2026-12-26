@@ -47,6 +47,13 @@ pub enum JobSpec {
         game_name: String,
         fallback_name: String,
     },
+    DenuvoFixUrl {
+        app_id: i64,
+        fix_id: String,
+        game_name: String,
+        fallback_name: String,
+        url: String,
+    },
     Depot {
         app_id: i64,
         game_name: String,
@@ -240,6 +247,18 @@ impl DownloadManager {
                 "Denuvo manifest".into(),
             ),
             JobSpec::DenuvoFix {
+                app_id,
+                fix_id,
+                game_name,
+                ..
+            } => (
+                "DenuvoFix".into(),
+                format!("denuvo:{fix_id}:fix"),
+                *app_id,
+                game_name.clone(),
+                "Denuvo fix".into(),
+            ),
+            JobSpec::DenuvoFixUrl {
                 app_id,
                 fix_id,
                 game_name,
@@ -609,6 +628,25 @@ impl DownloadManager {
                 )
                 .await;
             }
+            JobSpec::DenuvoFixUrl {
+                app_id,
+                fix_id,
+                game_name,
+                fallback_name,
+                url,
+            } => {
+                self.run_denuvo_fix_url(
+                    &id,
+                    app_id,
+                    fix_id,
+                    game_name,
+                    fallback_name,
+                    url,
+                    progress,
+                    token,
+                )
+                .await;
+            }
             JobSpec::Depot {
                 app_id,
                 game_name,
@@ -969,6 +1007,89 @@ impl DownloadManager {
             .core
             .api
             .download_denuvo(&fix_id, "fix", &fallback_name, Some(progress));
+        let file = tokio::select! {
+            _ = token.cancelled() => {
+                self.finish(id, DownloadStatus::Cancelled, Some("Cancelled by user.".into()), None, None, self.current_bytes(id));
+                return;
+            }
+            res = fut => match res {
+                Ok(f) => f,
+                Err(e) => {
+                    self.fail_from_error(id, &e, token.is_cancelled());
+                    return;
+                }
+            }
+        };
+        self.set_status(id, DownloadStatus::Installing, None);
+        let core = self.core.clone();
+        let fix_id_cl = fix_id.clone();
+        let game_cl = game_name.clone();
+        let path = file.file_path.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            fixes::apply_denuvo_fix(&core, app_id, &fix_id_cl, &game_cl, &path)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        http_util::delete_staged(&file.file_path);
+        match result {
+            Ok((msg, installed)) => {
+                self.finish(
+                    id,
+                    DownloadStatus::Completed,
+                    Some(msg),
+                    Some(installed),
+                    None,
+                    self.current_bytes(id),
+                );
+            }
+            Err(msg) => {
+                self.finish(
+                    id,
+                    DownloadStatus::Failed,
+                    Some(msg),
+                    None,
+                    None,
+                    self.current_bytes(id),
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_denuvo_fix_url(
+        &self,
+        id: &str,
+        app_id: i64,
+        fix_id: String,
+        game_name: String,
+        fallback_name: String,
+        url: String,
+        progress: ProgressFn,
+        token: CancellationToken,
+    ) {
+        if self
+            .core
+            .valid_steam_root()
+            .and_then(|root| steam::get_install_dir(&root, app_id))
+            .is_none()
+        {
+            self.finish(
+                id,
+                DownloadStatus::Failed,
+                Some(format!(
+                    "Install {game_name} in Steam first, then apply the fix."
+                )),
+                None,
+                None,
+                self.current_bytes(id),
+            );
+            return;
+        }
+        self.set_status(id, DownloadStatus::Downloading, None);
+        let fut = self
+            .core
+            .api
+            .download_from_url(&url, &fallback_name, Some(progress));
         let file = tokio::select! {
             _ = token.cancelled() => {
                 self.finish(id, DownloadStatus::Cancelled, Some("Cancelled by user.".into()), None, None, self.current_bytes(id));

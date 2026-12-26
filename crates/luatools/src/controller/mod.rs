@@ -120,6 +120,27 @@ impl Controller {
                 steam_override_input: snapshot.steam_path_override.clone().unwrap_or_default(),
                 hubcap_key_input: snapshot.hubcap_api_key.clone().unwrap_or_default(),
                 github_token_input: snapshot.github_token.clone().unwrap_or_default(),
+                ryuu_key_input: String::new(),
+                ryuu_status: snapshot
+                    .ryuu_api_key
+                    .as_ref()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|_| "API key saved".into()),
+                ryuu_error: None,
+                depotbox_key_input: String::new(),
+                depotbox_status: snapshot
+                    .depotbox_api_key
+                    .as_ref()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|_| "API key saved".into()),
+                depotbox_error: None,
+                steamtools_token_input: String::new(),
+                steamtools_status: snapshot
+                    .steamtools_token
+                    .as_ref()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|_| "Session saved".into()),
+                steamtools_error: None,
                 github_status,
                 github_error: None,
                 hubcap_status: None,

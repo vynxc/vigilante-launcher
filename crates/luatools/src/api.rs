@@ -483,7 +483,7 @@ impl LuaToolsApiClient {
             .map_err(ServiceError::Download)
     }
 
-    async fn download_from_url(
+    pub async fn download_from_url(
         &self,
         url: &str,
         fallback_name: &str,
