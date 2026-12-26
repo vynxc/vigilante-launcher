@@ -18,6 +18,7 @@ use freebooter_core::launch_fix::{
     find_eos_sdk_dll, game_id_app_id, plan_spawn_process_ids, rewrite_spacewar_compat_env,
     EOS_LAUNCH_ENV, SPACEWAR_APP_ID, STEAM_IDENTITY_KEYS,
 };
+use freebooter_core::linux_resolve::{self, ModuleMaps, ModuleRange};
 use freebooter_core::steam_adapter::{self, DepotEntry};
 use freebooter_core::steam_persistence;
 use freebooter_core::steamstub;
@@ -672,81 +673,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
         return true;
     }
 
-    #[cfg(target_arch = "x86_64")]
-    const CHECK_APP_OWNERSHIP_SIGS: &[&str] = &[
-        // SteamRT3 client build 2026-12-16.
-        "41 57 41 56 41 55 41 54 55 48 89 D5 53 48 81 EC C8 00 00 00 48 8B 05 ? ? ? ? 48 89 7C 24 08 89 74 24 28 64 48 8B 1C 25 28 00 00 00",
-        // SteamRT3 client build 2026-11-12.
-        "41 57 41 56 49 89 D6 41 55 41 54 55 53 48 89 FB 48 81 EC B8 00 00 00 48 8B 05 ? ? ? ? 89 74 24 10 64 48 8B 2C 25 28 00 00 00",
-    ];
-    #[cfg(target_arch = "x86_64")]
-    const GET_SUBSCRIBED_APPS_SIGS: &[&str] = &[
-        "41 57 41 56 41 55 41 54 55 53 48 83 EC 78 66 0F 6F 05 ? ? ? ? 48 89 74 24 10 89 54 24 0C 88 4C 24 0B 64 48 8B 04 25 28 00 00 00",
-    ];
-    #[cfg(target_arch = "x86")]
-    const CHECK_APP_OWNERSHIP_SIGS: &[&str] = &[
-        // Legacy ubuntu12_32 steamclient.so build 2026-11-12, function entry.
-        "E8 ? ? ? ? 05 ? ? ? ? 55 89 E5 57 56 53 81 EC AC 00 00 00 89 45 80",
-    ];
-    #[cfg(target_arch = "x86")]
-    const GET_SUBSCRIBED_APPS_SIGS: &[&str] =
-        &["55 89 E5 57 56 E8 ? ? ? ? 81 C6 ? ? ? ? 53 83 C4 80 0F B6 45 14"];
-
-    #[cfg(target_arch = "x86_64")]
-    const READ_DEPOT_KEY_SIGS: &[&str] = &[
-        // SteamRT3 client build 2026-12-16: CDepotDecryptionKey::ReadFromRegistry.
-        "41 54 48 89 D7 55 89 F5 BE 80 00 00 00 53 48 81 EC 10 01 00 00 64 48 8B 1C 25 28 00 00 00 48 89 9C 24 08 01 00 00 48 89 D3",
-    ];
-    #[cfg(target_arch = "x86")]
-    const READ_DEPOT_KEY_SIGS: &[&str] = &[
-        "57 56 53 E8 ? ? ? ? 81 C3 ? ? ? ? 81 EC 18 01 00 00 65 A1 14 00 00 00 89 84 24 14 01 00 00 31 C0 8B B4 24 30 01 00 00 68 80 00 00 00 56 E8",
-    ];
-    #[cfg(target_arch = "x86_64")]
-    const BUILD_DEPOT_DEPENDENCY_SIGS: &[&str] = &[
-        // SteamRT3 client build 2026-12-16.
-        "41 57 41 56 49 89 FE 41 55 41 54 55 53 48 89 D3 48 81 EC 88 02 00 00 48 8B 84 24 ? ? 00 00 89 74 24 38 48 89 4C 24 30 4C 89 44 24 20 4C 89 0C 24 48 89 44 24 28 48 8B 84 24 ? ? 00 00 48 89 44 24 40",
-    ];
-    #[cfg(target_arch = "x86")]
-    const BUILD_DEPOT_DEPENDENCY_SIGS: &[&str] = &[
-        "55 89 E5 57 56 E8 ? ? ? ? 81 C6 ? ? ? ? 53 81 EC ? ? 00 00 8B 45 08 89 85 ? ? ? ? 8B 45 10 89 85 ? ? ? ? 8B 45 14 89 85 ? ? ? ? 8B 45 18 89 85 ? ? ? ? 8B 45 1C 89 85 ? ? ? ? 8B 45 20 89 85 ? ? ? ? 8B 45 24 89 85 ? ? ? ? 65 A1 14 00 00 00",
-    ];
-
-    #[cfg(target_arch = "x86_64")]
-    const LOAD_PACKAGE_SIGS: &[&str] = &[
-        // CPackageInfoCache::LoadPackage(pInfo, sha1, cn, kvBuf)
-        "41 57 41 56 49 89 F6 41 55 41 54 55 53 48 89 FB 48 81 EC 18 01 00 00 4C 8B 25 ? ? ? ? 89 54 24 14 48 63 69 10",
-    ];
-    #[cfg(target_arch = "x86")]
-    const LOAD_PACKAGE_SIGS: &[&str] = &[];
-    #[cfg(target_arch = "x86_64")]
-    const GET_MANIFEST_REQUEST_CODE_SIGS: &[&str] = &[
-        // ContentServerDirectory::GetManifestRequestCode#1
-        // (this, app_id, depot_id, manifest_gid, branch, out_request_code) -> EResult.
-        "41 57 41 56 41 89 D6 31 D2 41 55 41 89 F5 31 F6 41 54 49 89 FC 55 53 4C 89 C3 48 81 EC 58 01 00 00 48 89 0C 24",
-    ];
-    #[cfg(target_arch = "x86")]
-    const GET_MANIFEST_REQUEST_CODE_SIGS: &[&str] = &[];
-    #[cfg(target_arch = "x86_64")]
-    const SEND_CALLBACK_TO_PIPE_SIGS: &[&str] = &[
-        // CSteamEngine callback-pipe dispatch variants.
-        "41 55 45 31 C9 41 89 CD 41 54 49 89 D4 55 89 F5 53 48 89 FB 48 83 EC 10 48 8D 05 ? ? ? ? 8B 77 48 48 8B 38 41 50",
-    ];
-    #[cfg(target_arch = "x86")]
-    const SEND_CALLBACK_TO_PIPE_SIGS: &[&str] = &[];
-    #[cfg(target_arch = "x86_64")]
-    const SPAWN_PROCESS_SIGS: &[&str] = &[
-        // CUser::SpawnProcess on SteamRT3 x86_64 steamclient.so (build 2026-12-16).
-        // Prologue loads the CGameID pointer (r8), builds a 0x10e8 frame and
-        // reads the outErrorCode stack arg at rbp+0x30.
-        "55 48 89 E5 41 57 41 56 49 89 F6 41 55 41 54 53 4C 89 C3 48 81 EC E8 10 00 00 48 8B 45 30 48 89 BD 38 EF FF FF 48 89 95 30 EF FF FF",
-        // Same function in the non-SteamRT3 linux64 steamclient.so.
-        "55 48 89 E5 41 57 41 56 49 89 F6 41 55 41 54 53 4C 89 C3 48 81 EC F8 10 00 00 48 8B 45 30 48 89 BD 38 EF FF FF 48 89 95 30 EF FF FF",
-    ];
-    #[cfg(target_arch = "x86")]
-    const SPAWN_PROCESS_SIGS: &[&str] = &[];
-
-    let ranges = steamclient_readable_ranges();
-    if ranges.is_empty() {
+    let Some(maps) = ModuleMaps::from_proc_maps("steamclient.so") else {
         if attempt == 0 {
             write_event(&serde_json::json!({
                 "event": "freebooter_app_hooks_waiting",
@@ -754,17 +681,31 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
             }));
         }
         return false;
-    }
+    };
 
-    let check_addr = scan_any_entry_signature(&ranges, CHECK_APP_OWNERSHIP_SIGS);
-    let subscribed_addr = scan_any_entry_signature(&ranges, GET_SUBSCRIBED_APPS_SIGS);
-    let spawn_process_addr = scan_any_entry_signature(&ranges, SPAWN_PROCESS_SIGS);
+    let resolution = linux_resolve::resolve_app_hooks(&maps);
+    let check_addr = resolution.check_app_ownership.addr;
+    let subscribed_addr = resolution.get_subscribed_apps.addr;
+    let spawn_process_addr = resolution.spawn_process.addr;
     write_event(&serde_json::json!({
         "event": "freebooter_app_hooks_resolved",
         "attempt": attempt,
+        "module_path": maps.path,
+        "module_base": format!("{:#x}", resolution.module_base),
+        "module_size": resolution.module_end.saturating_sub(resolution.module_base),
         "check_app_ownership": check_addr.map(|addr| format!("{addr:#x}")),
         "get_subscribed_apps": subscribed_addr.map(|addr| format!("{addr:#x}")),
         "spawn_process": spawn_process_addr.map(|addr| format!("{addr:#x}")),
+        "strategies": {
+            "check_app_ownership": resolution.check_app_ownership.strategy.clone(),
+            "get_subscribed_apps": resolution.get_subscribed_apps.strategy.clone(),
+            "spawn_process": resolution.spawn_process.strategy.clone(),
+            "build_depot_dependency": resolution.build_depot_dependency.strategy.clone(),
+            "read_depot_key": resolution.read_depot_key.strategy.clone(),
+            "load_package": resolution.load_package.strategy.clone(),
+            "get_manifest_request_code": resolution.get_manifest_request_code.strategy.clone(),
+            "send_callback_to_pipe": resolution.send_callback_strategy.clone(),
+        },
         "managed_app_ids": index.managed_app_ids(),
     }));
     let (Some(check_addr), Some(subscribed_addr)) = (check_addr, subscribed_addr) else {
@@ -803,7 +744,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
         }));
         false
     };
-    if let Some(build_depot_addr) = scan_any_entry_signature(&ranges, BUILD_DEPOT_DEPENDENCY_SIGS) {
+    if let Some(build_depot_addr) = resolution.build_depot_dependency.addr {
         if let Some(grow_addr) = find_depot_vector_grow(build_depot_addr) {
             let _ = DEPOT_VECTOR_GROW_ADDR.set(grow_addr);
         }
@@ -820,7 +761,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
             "error": "signature not resolved",
         }));
     }
-    if let Some(read_depot_addr) = scan_any_entry_signature(&ranges, READ_DEPOT_KEY_SIGS) {
+    if let Some(read_depot_addr) = resolution.read_depot_key.addr {
         let _ = install_detour(
             "ReadDepotKeyFromRegistry",
             read_depot_addr,
@@ -834,7 +775,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
             "error": "signature not resolved",
         }));
     }
-    if let Some(load_pkg_addr) = scan_any_entry_signature(&ranges, LOAD_PACKAGE_SIGS) {
+    if let Some(load_pkg_addr) = resolution.load_package.addr {
         if let Some(grow_addr) = find_grow_from_load_package(load_pkg_addr) {
             let _ = CUTL_MEMORY_GROW_INT_ADDR.set(grow_addr);
         }
@@ -851,7 +792,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
             "error": "signature not resolved",
         }));
     }
-    if let Some(req_code_addr) = scan_any_entry_signature(&ranges, GET_MANIFEST_REQUEST_CODE_SIGS) {
+    if let Some(req_code_addr) = resolution.get_manifest_request_code.addr {
         let _ = install_detour(
             "GetManifestRequestCode",
             req_code_addr,
@@ -865,7 +806,7 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
             "error": "signature not resolved",
         }));
     }
-    let callback_hooks = scan_all_entry_signatures(&ranges, SEND_CALLBACK_TO_PIPE_SIGS, 2);
+    let callback_hooks = resolution.send_callback_pipe_addrs;
     if let Some(addr) = callback_hooks.first().copied() {
         let _ = install_detour(
             "SendCallbackToPipeA",
@@ -897,11 +838,44 @@ fn install_steam_app_hooks(index: &'static RuntimeIndex, attempt: usize) -> bool
     }));
     if installed == 2 {
         STEAM_APP_HOOKS_INSTALLED.store(true, Ordering::Relaxed);
+        write_linux_resolver_diagnostics();
         spawn_anonymous_pkg_extender();
         true
     } else {
         false
     }
+}
+
+fn write_linux_resolver_diagnostics() {
+    let Some(maps) = ModuleMaps::from_proc_maps("steamclient.so") else {
+        return;
+    };
+    let user_app = linux_resolve::resolve_user_app_info(&maps);
+    let package_cache = linux_resolve::resolve_package_info_cache(&maps);
+    let license_flag = linux_resolve::resolve_license_flag(&maps);
+    if let Some(resolved) = user_app.as_ref() {
+        let _ = USER_APP_INFO_RESOLUTION.set(resolved.clone());
+    }
+    write_event(&serde_json::json!({
+        "event": "freebooter_linux_resolver",
+        "module_path": maps.path,
+        "module_base": format!("{:#x}", maps.base),
+        "module_size": maps.end.saturating_sub(maps.base),
+        "user_app_info_vtable": user_app.as_ref().map(|r| format!("{:#x}", r.vtable)),
+        "user_app_info_vtable_offset": user_app.as_ref().map(|r| format!("{:#x}", r.vtable.wrapping_sub(maps.base))),
+        "user_app_info_slots": user_app.as_ref().map(|r| serde_json::json!({
+            "get_app_data_section": r.get_app_data_section_slot,
+            "request_app_info_update": r.request_app_info_update_slot,
+            "strategy": r.slots_strategy,
+        })),
+        "package_info_cache_vtable": package_cache.as_ref().map(|r| format!("{:#x}", r.vtable)),
+        "package_info_cache_vtable_offset": package_cache.as_ref().map(|r| format!("{:#x}", r.vtable.wrapping_sub(maps.base))),
+        "package_info_cache_object": package_cache.as_ref().and_then(|r| r.object).map(|o| format!("{o:#x}")),
+        "license_flag_wrapper": license_flag.as_ref().map(|r| format!("{:#x}", r.wrapper)),
+        "license_flag_wrapper_offset": license_flag.as_ref().map(|r| format!("{:#x}", r.wrapper.wrapping_sub(maps.base))),
+        "license_flag_offset": license_flag.as_ref().map(|r| format!("{:#x}", r.flag_offset)),
+        "license_flag_strategy": license_flag.as_ref().map(|r| r.strategy.clone()),
+    }));
 }
 
 fn install_detour(
@@ -1593,24 +1567,16 @@ fn spawn_steam_cloud_hook_installer() {
     }
 }
 
-fn steamclient_base() -> Option<usize> {
-    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-    for line in maps.lines() {
-        let mut parts = line.split_ascii_whitespace();
-        let range = parts.next()?;
-        let _perms = parts.next()?;
-        let offset = parts.next()?;
-        let _dev = parts.next()?;
-        let _inode = parts.next()?;
-        let path = parts.next().unwrap_or("");
-        if path.rsplit('/').next() == Some("steamclient.so") {
-            let (start, _end) = range.split_once('-')?;
-            let start = usize::from_str_radix(start, 16).ok()?;
-            let offset = usize::from_str_radix(offset, 16).ok()?;
-            return Some(start.wrapping_sub(offset));
-        }
+static USER_APP_INFO_RESOLUTION: OnceLock<linux_resolve::UserAppInfoResolution> = OnceLock::new();
+
+fn user_app_info_resolution() -> Option<linux_resolve::UserAppInfoResolution> {
+    if let Some(resolved) = USER_APP_INFO_RESOLUTION.get() {
+        return Some(resolved.clone());
     }
-    None
+    let maps = ModuleMaps::from_proc_maps("steamclient.so")?;
+    let resolved = linux_resolve::resolve_user_app_info(&maps)?;
+    let _ = USER_APP_INFO_RESOLUTION.set(resolved.clone());
+    Some(resolved)
 }
 
 fn find_user_app_info_object() -> Option<usize> {
@@ -1619,19 +1585,8 @@ fn find_user_app_info_object() -> Option<usize> {
             return Some(cached);
         }
     }
-    let base = steamclient_base()?;
-    // CUserAppInfo (IClientApps implementation) vtable in SteamRT3 client
-    // build 2026-12-16. Slot 7 is RequestAppInfoUpdate.
-    #[cfg(target_arch = "x86_64")]
-    let vtable = base + 0x34ac150;
-    #[cfg(target_arch = "x86")]
-    let vtable = 0usize;
-    #[cfg(target_arch = "x86")]
-    let _ = base;
-    if vtable == 0 {
-        return None;
-    }
-    let needle = vtable.to_ne_bytes();
+    let resolved = user_app_info_resolution()?;
+    let needle = resolved.vtable.to_ne_bytes();
     let mem = std::fs::File::open("/proc/self/mem").ok()?;
     // Fast path: CUserAppInfo is embedded inside the Steam engine object whose
     // `this` we observe in GetSubscribedApps. Scan only that object range.
@@ -1734,15 +1689,34 @@ fn request_app_info_update(app_ids: &[u32]) -> bool {
         }));
         return false;
     };
-    let Some(base) = steamclient_base() else {
+    let Some(resolved) = user_app_info_resolution() else {
+        write_event(&serde_json::json!({
+            "event": "freebooter_request_app_info_update_error",
+            "error": "CUserAppInfo RTTI/vtable unresolved",
+            "app_ids": app_ids,
+        }));
+        return false;
+    };
+    let Some(maps) = ModuleMaps::from_proc_maps("steamclient.so") else {
         return false;
     };
     let vptr = unsafe { *(this as *const usize) };
-    if vptr == 0 || vptr < base || vptr > base + 0x4000000 {
+    if vptr != resolved.vtable {
+        write_event(&serde_json::json!({
+            "event": "freebooter_request_app_info_update_error",
+            "error": "CUserAppInfo vptr mismatch",
+            "app_ids": app_ids,
+            "vptr": format!("{vptr:#x}"),
+            "expected_vtable": format!("{:#x}", resolved.vtable),
+        }));
         return false;
     }
-    let slot7 = unsafe { *((vptr + 7 * std::mem::size_of::<usize>()) as *const usize) };
-    if slot7 == 0 || slot7 < base || slot7 > base + 0x4000000 {
+    let slot = resolved.request_app_info_update_slot;
+    let Some(slot_addr) = vptr.checked_add(slot * std::mem::size_of::<usize>()) else {
+        return false;
+    };
+    let slot_fn = unsafe { *(slot_addr as *const usize) };
+    if !maps.is_executable(slot_fn) {
         return false;
     }
     write_event(&serde_json::json!({
@@ -1750,11 +1724,12 @@ fn request_app_info_update(app_ids: &[u32]) -> bool {
         "app_ids": app_ids,
         "this": format!("{this:#x}"),
         "vptr": format!("{vptr:#x}"),
-        "slot7": format!("{slot7:#x}"),
+        "slot": slot,
+        "slot_fn": format!("{slot_fn:#x}"),
         "engine_this": ENGINE_THIS.get().copied().map(|v| format!("{v:#x}")),
     }));
     let f: unsafe extern "C" fn(*mut c_void, *const u32, i32) -> i32 =
-        unsafe { std::mem::transmute(slot7) };
+        unsafe { std::mem::transmute(slot_fn) };
     let result = unsafe { f(this as *mut c_void, app_ids.as_ptr(), app_ids.len() as i32) };
     write_event(&serde_json::json!({
         "event": "freebooter_request_app_info_update",
@@ -1839,42 +1814,72 @@ unsafe fn inject_key_into_utlbuf(out_buf: *mut c_void, key: &[u8]) {
 
 fn find_grow_from_load_package(load_pkg_addr: usize) -> Option<usize> {
     const SCAN_LEN: usize = 0x600;
-    let bytes = unsafe { slice::from_raw_parts(load_pkg_addr as *const u8, SCAN_LEN) };
+    let maps = ModuleMaps::from_proc_maps("steamclient.so")?;
+    let bytes = maps.read_bytes(load_pkg_addr, SCAN_LEN)?;
     // `lea rdi, [rbx+0x40]; sub esi, eax; call CUtlMemory<int>::Grow`
     let needle = [0x48, 0x8d, 0x7b, 0x40, 0x29, 0xc6, 0xe8];
     if let Some(i) = bytes.windows(needle.len()).position(|w| w == needle) {
         let rel = i32::from_le_bytes(bytes.get(i + 7..i + 11)?.try_into().ok()?);
         let call_addr = load_pkg_addr + i + 6;
-        return Some((call_addr as isize + 5 + rel as isize) as usize);
+        let target = (call_addr as isize + 5 + rel as isize) as usize;
+        if maps.is_executable(target) {
+            return Some(target);
+        }
     }
     None
 }
 
-/// Locate CPackageInfoCache inside CSteamEngine and return the anonymous
+fn proc_read_u32(mem: &std::fs::File, addr: usize) -> Option<u32> {
+    use std::os::unix::fs::FileExt;
+    let mut buf = [0u8; 4];
+    let mut got = 0usize;
+    while got < buf.len() {
+        match mem.read_at(&mut buf[got..], addr.checked_add(got)? as u64) {
+            Ok(0) => return None,
+            Ok(n) => got += n,
+            Err(_) => return None,
+        }
+    }
+    Some(u32::from_ne_bytes(buf))
+}
+
+fn proc_read_u64(mem: &std::fs::File, addr: usize) -> Option<u64> {
+    use std::os::unix::fs::FileExt;
+    let mut buf = [0u8; 8];
+    let mut got = 0usize;
+    while got < buf.len() {
+        match mem.read_at(&mut buf[got..], addr.checked_add(got)? as u64) {
+            Ok(0) => return None,
+            Ok(n) => got += n,
+            Err(_) => return None,
+        }
+    }
+    Some(u64::from_ne_bytes(buf))
+}
+
+/// Locate CPackageInfoCache through its RTTI vtable and return the anonymous
 /// package (package_id == 0) CPackageInfo pointer. Needed because SteamRT3
 /// loads packageinfo.vdf from disk before our LoadPackage detour is installed.
 fn find_anonymous_package_via_engine() -> Option<usize> {
-    let base = steamclient_base()?;
-    // g_pSteamEngine pointer in SteamRT3 client build 2026-12-16.
-    let engine = unsafe { *((base + 0x36d1390) as *const usize) };
-    if engine == 0 {
+    let maps = ModuleMaps::from_proc_maps("steamclient.so")?;
+    let resolved = linux_resolve::resolve_package_info_cache(&maps)?;
+    let cache = resolved.object?;
+    let mem = std::fs::File::open("/proc/self/mem").ok()?;
+    if proc_read_u64(&mem, cache)? != resolved.vtable as u64 {
         return None;
     }
-    let cache = engine + 0x2158;
-    let cache_vptr = unsafe { *(cache as *const usize) };
-    if cache_vptr != base + 0x34ac1f0 {
-        return None;
-    }
-    let mem = unsafe { *((cache + 0x38) as *const usize) };
-    let count = unsafe { *((cache + 0x2c) as *const u32) } as usize;
-    if mem == 0 || count == 0 || count > 10_000 {
+    // CUtlMap internals of CPackageInfoCache. Verified against SteamRT3
+    // 2026-12-16 and 2026-12-21 x86_64 builds (and the live Steam process).
+    let map_mem = proc_read_u64(&mem, cache.checked_add(0x38)?)? as usize;
+    let count = proc_read_u32(&mem, cache.checked_add(0x2c)?)? as usize;
+    if map_mem == 0 || count == 0 || count > 10_000 {
         return None;
     }
     for i in 0..count {
-        let node = mem + i * 0x20;
-        let pinfo = unsafe { *((node + 0x18) as *const usize) };
+        let node = map_mem.checked_add(i.checked_mul(0x20)?)?;
+        let pinfo = proc_read_u64(&mem, node.checked_add(0x18)?)? as usize;
         if pinfo != 0 {
-            let pkg_id = unsafe { *(pinfo as *const u32) };
+            let pkg_id = proc_read_u32(&mem, pinfo)?;
             if pkg_id == 0 {
                 return Some(pinfo);
             }
@@ -1919,18 +1924,41 @@ fn spawn_anonymous_pkg_extender() {
 /// hot-added Lua apps to enter Steam's internal license/app maps, so depot
 /// resolution (BuildDepotDependency) includes their own depots instead of
 /// only shared redistributables.
+fn license_flag_offset() -> Option<usize> {
+    static OFFSET: OnceLock<usize> = OnceLock::new();
+    if let Some(&offset) = OFFSET.get() {
+        return Some(offset);
+    }
+    let maps = ModuleMaps::from_proc_maps("steamclient.so")?;
+    let resolved = linux_resolve::resolve_license_flag(&maps)?;
+    let _ = OFFSET.set(resolved.flag_offset);
+    Some(resolved.flag_offset)
+}
+
 fn request_steam_license_update_walk() {
     let cuser = CUSER_PTR.load(Ordering::Acquire);
     if cuser == 0 {
         return;
     }
-    let flag = (cuser + 0x24b8) as *mut u8;
+    let Some(offset) = license_flag_offset() else {
+        write_event(&serde_json::json!({
+            "event": "freebooter_license_update_walk_error",
+            "error": "CUser::RunPendingLicensesCheck flag unresolved",
+        }));
+        return;
+    };
+    let Some(flag_addr) = cuser.checked_add(offset) else {
+        return;
+    };
+    // `CUser::RunPendingLicensesCheck` reads this byte, clears it, and calls
+    // `BCheckUserLicensesUpdate` on the next client tick.
     unsafe {
-        *flag = 1;
+        ptr::write_volatile(flag_addr as *mut u8, 1);
     }
     write_event(&serde_json::json!({
         "event": "freebooter_license_update_walk_requested",
         "cuser": format!("{cuser:#x}"),
+        "flag_offset": format!("{offset:#x}"),
     }));
 }
 
@@ -2103,7 +2131,6 @@ unsafe extern "C" fn hk_send_callback_to_pipe_common(
 ) {
     if !this.is_null() {
         LAST_CALLBACK_PIPE.store(this as usize, Ordering::Release);
-        let _ = CUSER_PTR.compare_exchange(0, this as usize, Ordering::AcqRel, Ordering::Acquire);
     }
     if callback_id == 0xf90be && !data.is_null() && data_size >= 1 {
         // AppLicensesChanged_t::m_bReloadAll — make Steam UI re-evaluate all
@@ -2209,8 +2236,8 @@ unsafe extern "C" fn hk_send_callback_to_pipe_b(
 }
 
 fn find_depot_vector_grow(build_depot_addr: usize) -> Option<usize> {
-    let base = steamclient_base()?;
-    let bytes = unsafe { slice::from_raw_parts(build_depot_addr as *const u8, 0x1440) };
+    let maps = ModuleMaps::from_proc_maps("steamclient.so")?;
+    let bytes = maps.read_bytes(build_depot_addr, 0x1440)?;
     for i in 0..bytes.len().saturating_sub(5) {
         if bytes[i] != 0xe8 {
             continue;
@@ -2220,11 +2247,13 @@ fn find_depot_vector_grow(build_depot_addr: usize) -> Option<usize> {
         };
         let rel = i32::from_le_bytes(rel_bytes);
         let target = ((build_depot_addr + i + 5) as isize + rel as isize) as usize;
-        if target < base + 0xfee700 || target > base + 0x3500000 {
+        if !maps.is_executable(target) {
             continue;
         }
         // CUtlMemory<T>::Grow entry + baked element size at +0x24.
-        let head = unsafe { slice::from_raw_parts(target as *const u8, 0x28) };
+        let Some(head) = maps.read_bytes(target, 0x28) else {
+            continue;
+        };
         if head.starts_with(&[
             0x85, 0xf6, 0x41, 0x54, 0x41, 0x89, 0xf4, 0x55, 0x48, 0x8d, 0x2d,
         ]) && head.get(0x23) == Some(&0xb9)
@@ -2238,16 +2267,19 @@ fn find_depot_vector_grow(build_depot_addr: usize) -> Option<usize> {
 
 fn fetch_appinfo_depots(app_id: u32) -> Option<Vec<freebooter_core::appinfo_vdf::DepotInfo>> {
     let this = find_user_app_info_object()?;
-    let base = steamclient_base()?;
+    let resolved = user_app_info_resolution()?;
+    let maps = ModuleMaps::from_proc_maps("steamclient.so")?;
     let vptr = unsafe { *(this as *const usize) };
-    if vptr == 0 || vptr < base || vptr > base + 0x3600000 {
+    if vptr != resolved.vtable {
         return None;
     }
-    let slot5 = unsafe { *((vptr + 5 * std::mem::size_of::<usize>()) as *const usize) };
-    if slot5 < base + 0xfee700 || slot5 > base + 0x3500000 {
+    let slot = resolved.get_app_data_section_slot;
+    let slot_addr = vptr.checked_add(slot * std::mem::size_of::<usize>())?;
+    let slot_fn = unsafe { *(slot_addr as *const usize) };
+    if !maps.is_executable(slot_fn) {
         return None;
     }
-    let f: GetAppDataSectionFn = unsafe { std::mem::transmute(slot5) };
+    let f: GetAppDataSectionFn = unsafe { std::mem::transmute(slot_fn) };
     let mut buf = vec![0u8; 512 * 1024];
     let n = unsafe {
         f(
@@ -2644,73 +2676,10 @@ unsafe fn patch_app_ownership(info: *mut CAppOwnershipInfo) {
     (*info).site_license = false;
 }
 
-#[derive(Debug, Clone)]
-struct ModuleRange {
-    start: usize,
-    end: usize,
-}
-
 fn steamclient_readable_ranges() -> Vec<ModuleRange> {
-    let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else {
-        return Vec::new();
-    };
-    maps.lines()
-        .filter_map(|line| {
-            let mut parts = line.split_ascii_whitespace();
-            let range = parts.next()?;
-            let perms = parts.next()?;
-            let _offset = parts.next();
-            let _dev = parts.next();
-            let _inode = parts.next();
-            let path = parts.next().unwrap_or("");
-            if !perms.starts_with('r') || path.rsplit('/').next()? != "steamclient.so" {
-                return None;
-            }
-            let (start, end) = range.split_once('-')?;
-            Some(ModuleRange {
-                start: usize::from_str_radix(start, 16).ok()?,
-                end: usize::from_str_radix(end, 16).ok()?,
-            })
-        })
-        .collect()
-}
-
-fn scan_any_entry_signature(ranges: &[ModuleRange], signatures: &[&str]) -> Option<usize> {
-    signatures
-        .iter()
-        .find_map(|signature| scan_entry_signature(ranges, signature))
-}
-
-fn scan_all_entry_signatures(
-    ranges: &[ModuleRange],
-    signatures: &[&str],
-    limit: usize,
-) -> Vec<usize> {
-    let mut out = Vec::new();
-    for signature in signatures {
-        let Some(pattern) = parse_signature(signature) else {
-            continue;
-        };
-        for range in ranges {
-            let Some(len) = range.end.checked_sub(range.start) else {
-                continue;
-            };
-            if len < pattern.len() {
-                continue;
-            }
-            // SAFETY: ranges come from readable /proc/self/maps entries.
-            let bytes = unsafe { slice::from_raw_parts(range.start as *const u8, len) };
-            let mut pos = 0usize;
-            while pos + pattern.len() <= bytes.len() && out.len() < limit {
-                let Some(found) = scan_bytes(&bytes[pos..], &pattern) else {
-                    break;
-                };
-                out.push(range.start + pos + found);
-                pos += found + 1;
-            }
-        }
-    }
-    out
+    ModuleMaps::from_proc_maps("steamclient.so")
+        .map(|maps| maps.readable)
+        .unwrap_or_default()
 }
 
 fn scan_entry_signature(ranges: &[ModuleRange], signature: &str) -> Option<usize> {

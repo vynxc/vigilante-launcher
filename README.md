@@ -69,6 +69,14 @@ launcher offers/reinstalls the bundled runtime.
 - **EOS version handling**: native EOS hooks dispatch on the caller's
   `ApiVersion`, use pointer-width-correct layout helpers, validate supported
   API versions, and pass through unknown versions instead of corrupting memory.
+- **Update-resilient hook resolution**: Linux app hooks resolve dynamically via
+  Itanium RTTI/vtables and `IClient*Map` wrapper method-name decoding, with
+  short wildcarded/call-site signatures as fallbacks, executable-only unique
+  matching, and detailed resolution strategies in the event log. There are no
+  hand-maintained module RVAs in the Linux app-hook path. Verify a client build
+  with `cargo run --bin freebooterctl -- verify-linux-hooks <steamclient.so>`.
+  See [`docs/signature-research.md`](docs/signature-research.md) for the full
+  investigation, verified offsets, and the future-update playbook.
 - **Self-update resilience**: preload is re-applied on Steam's own
   `steamrt64/steam` re-exec so post-update relaunches stay patched.
 

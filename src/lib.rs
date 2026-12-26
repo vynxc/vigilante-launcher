@@ -5,6 +5,8 @@ pub mod config;
 pub mod hot_reload;
 pub mod hubcapmanifest;
 pub mod launch_fix;
+#[cfg(target_os = "linux")]
+pub mod linux_resolve;
 pub mod lua;
 pub mod manifest;
 pub mod platform;

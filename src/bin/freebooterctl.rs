@@ -33,6 +33,10 @@ fn main() {
             let path = args.next().unwrap_or_else(|| usage());
             verify_event_log(Path::new(&path));
         }
+        Some("verify-linux-hooks") => {
+            let path = args.next().unwrap_or_else(|| usage());
+            verify_linux_hooks(Path::new(&path));
+        }
         Some("hubcap-once") => {
             let app_id = args.next().unwrap_or_else(|| usage());
             let lua_dir = args.next().unwrap_or_else(|| usage());
@@ -66,6 +70,108 @@ fn main() {
             ryuu_configured(&base_url);
         }
         _ => usage(),
+    }
+}
+
+fn verify_linux_hooks(path: &Path) {
+    #[cfg(target_os = "linux")]
+    {
+        let image = match freebooter_core::linux_resolve::MappedElf::load(path) {
+            Ok(image) => image,
+            Err(err) => {
+                eprintln!("failed to load {}: {err}", path.display());
+                std::process::exit(1);
+            }
+        };
+        let base = image.maps.base;
+        let hooks = freebooter_core::linux_resolve::resolve_app_hooks(&image.maps);
+        println!("path={}", path.display());
+        println!("module_base={base:#x}");
+        println!("module_size={}", image.maps.end.saturating_sub(base));
+        let mut missing = Vec::new();
+        let mut print_hook =
+            |name: &str, hook: &freebooter_core::linux_resolve::ResolvedHook| match hook.addr {
+                Some(addr) => println!(
+                    "hook.{name}={:#x} offset={:#x} strategy={}",
+                    addr,
+                    addr.wrapping_sub(base),
+                    hook.strategy
+                ),
+                None => {
+                    println!("hook.{name}=UNRESOLVED strategy={}", hook.strategy);
+                    missing.push(name.to_string());
+                }
+            };
+        print_hook("CheckAppOwnership", &hooks.check_app_ownership);
+        print_hook("GetSubscribedApps", &hooks.get_subscribed_apps);
+        print_hook("SpawnProcess", &hooks.spawn_process);
+        print_hook("BuildDepotDependency", &hooks.build_depot_dependency);
+        print_hook("ReadDepotKeyFromRegistry", &hooks.read_depot_key);
+        print_hook("LoadPackage", &hooks.load_package);
+        print_hook("GetManifestRequestCode", &hooks.get_manifest_request_code);
+        println!(
+            "hook.SendCallbackToPipe count={} strategy={}",
+            hooks.send_callback_pipe_addrs.len(),
+            hooks.send_callback_strategy
+        );
+        if hooks.send_callback_pipe_addrs.len() < 2 {
+            missing.push("SendCallbackToPipe".to_string());
+        }
+        for (i, addr) in hooks.send_callback_pipe_addrs.iter().enumerate() {
+            println!(
+                "hook.SendCallbackToPipe.{i}={addr:#x} offset={:#x}",
+                addr.wrapping_sub(base)
+            );
+        }
+        match freebooter_core::linux_resolve::resolve_user_app_info(&image.maps) {
+            Some(res) => println!(
+                "user_app_info.vtable={:#x} offset={:#x} get_app_data_section_slot={} request_app_info_update_slot={} slots={}",
+                res.vtable,
+                res.vtable.wrapping_sub(base),
+                res.get_app_data_section_slot,
+                res.request_app_info_update_slot,
+                res.slots_strategy
+            ),
+            None => {
+                println!("user_app_info=UNRESOLVED");
+                missing.push("UserAppInfo".to_string());
+            }
+        }
+        match freebooter_core::linux_resolve::resolve_package_info_cache(&image.maps) {
+            Some(res) => println!(
+                "package_info_cache.vtable={:#x} offset={:#x}",
+                res.vtable,
+                res.vtable.wrapping_sub(base)
+            ),
+            None => {
+                println!("package_info_cache=UNRESOLVED");
+                missing.push("PackageInfoCache".to_string());
+            }
+        }
+        match freebooter_core::linux_resolve::resolve_license_flag(&image.maps) {
+            Some(res) => println!(
+                "license_flag.wrapper={:#x} offset={:#x} flag_offset={:#x} strategy={}",
+                res.wrapper,
+                res.wrapper.wrapping_sub(base),
+                res.flag_offset,
+                res.strategy
+            ),
+            None => {
+                println!("license_flag=UNRESOLVED");
+                missing.push("LicenseFlag".to_string());
+            }
+        }
+        if !missing.is_empty() {
+            eprintln!("unresolved hooks: {}", missing.join(", "));
+            std::process::exit(1);
+        }
+        println!("status=ok");
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        eprintln!("verify-linux-hooks is only available on Linux");
+        std::process::exit(1);
     }
 }
 
