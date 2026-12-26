@@ -347,7 +347,7 @@ impl Controller {
                         app.sync_freebooter_entries();
                         app.toast(
                             "steam-freebooter",
-                            "Installed. Restart Steam to load it; luas now go to ~/.config/steam-freebooter/lua.",
+                            "Installed. Active on the next Steam start; luas now go to ~/.config/steam-freebooter/lua.",
                             false,
                         );
                         app.rearm_file_watcher();
@@ -1259,7 +1259,7 @@ impl Controller {
                 if errors.is_empty() {
                     app.toast(
                         "Onboarding",
-                        "Recommended settings applied. Restart Steam to load steam-freebooter if it was just installed.",
+                        "Recommended settings applied. steam-freebooter will be active on the next Steam start if it was just installed.",
                         false,
                     );
                 } else {

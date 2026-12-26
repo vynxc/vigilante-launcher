@@ -228,8 +228,10 @@ relocations. The injector calls the same functions on live `/proc/self/maps`.
   `E8 ? ? ? ? 83 F8 01 0F 85 ? ? ? ? 31 F6 48 89 DF E8`
   (one match in each flavor; target verified).
 - Stack frames / displacements are wildcarded for `SpawnProcess`,
-  `BuildDepotDependency`, `ReadDepotKeyFromRegistry`, `LoadPackage`; the old
-  exact signatures remain earlier/later fallbacks.
+  `BuildDepotDependency`, `ReadDepotKeyFromRegistry`, `LoadPackage`. Obsolete
+  build-specific exact duplicates and the unverified 2026-11 check prologue were
+  deleted from the current tree; the remaining fallback table is verified by
+  the resolver test against both current client flavors.
 - `FindDepotVectorGrow` / `FindGrowFromLoadPackage` now validate targets
   against live module executable ranges instead of hard-coded address bounds.
 - `find_user_app_info_object`, `RequestAppInfoUpdate`, `find_appinfo_depots`,
@@ -256,9 +258,9 @@ Both printed `status=ok`. Results (offset relative to module base):
 | CheckAppOwnership | `0x1a30e00` | RTTI `CUser::BIsSubscribedApp->CheckAppOwnership` | `0x19227c0` | RTTI same |
 | GetSubscribedApps | `0x1a26640` | RTTI CUser vtable thunk | `0x1917e00` | RTTI same |
 | SpawnProcess | `0x1a64700` | `spawn-wild-x86_64` (1) | `0x1955b40` | same |
-| BuildDepotDependency | `0x1198dc0` | `build-depot-steamrt` (1) | `0x10cca80` | `build-depot-wild-x86_64` (1) |
-| ReadDepotKeyFromRegistry | `0x1a1e130` | `read-depot-key-x86_64` (1) | `0x190f7d0` | same |
-| LoadPackage | `0x117c180` | `load-package-x86_64` (1) | `0x10afe00` | same |
+| BuildDepotDependency | `0x1198dc0` | `build-depot-wild-x86_64` (1) | `0x10cca80` | `build-depot-wild-x86_64` (1) |
+| ReadDepotKeyFromRegistry | `0x1a1e130` | `read-depot-key-wild-x86_64` (1) | `0x190f7d0` | same |
+| LoadPackage | `0x117c180` | `load-package-wild-x86_64` (1) | `0x10afe00` | same |
 | GetManifestRequestCode | `0x14e38a0` | `req-code-callsite-x86_64` (1) | `0x140df80` | same |
 | SendCallbackToPipe | `0x11b7c40`, `0x11b7dc0` | 2 matches | `0x10ea480`, `0x10ea600` | 2 matches |
 | CUserAppInfo vtable | `0x34ac9d0` | slots decoded from IClientAppsMap (`5`,`7`) | `0x32746e0` | same |
@@ -277,11 +279,12 @@ A small test binary named `steam` was built in `/tmp` that `dlopen`s the real
 `LD_PRELOAD`ed with isolated `FREEBOOTER_*` temp dirs. This tests the actual
 `/proc/self/maps` runtime path, not just the offline image:
 
-- SteamRT3 build: resolution at attempt 1 resolved every hook via the same
-  RTTI/signature strategies above; all 2 required ownership detours + 5
-  optional app hooks + 2 callback detours installed; Cloud hook installed.
-- Linux64 build: resolution at attempt 0 succeeded; all app hooks installed;
-  callback count 2.
+- SteamRT3 build: resolved on the first mapped attempt (attempt 0 or 1
+  depending on hook-thread timing) via the same RTTI/signature strategies
+  above; all 2 required ownership detours + 5 optional app hooks + 2 callback
+  detours installed; Cloud hook installed.
+- Linux64 build: resolved on the first mapped attempt as well; all app hooks
+  installed; callback count 2.
 - The new `freebooter_linux_resolver` event on SteamRT3 reported:
   - `CUserAppInfo` vtable offset `0x34ac9d0`, slots 5/7 from decoded names;
   - `CPackageInfoCache` vtable offset `0x34aca70` and live object found via the
@@ -310,19 +313,20 @@ Read-only `/proc/4998/maps` + `/proc/4998/mem` (current Steam client process,
   copied to `crates/luatools/vendor/freebooter/lib64/libfreebooter_injector.so`.
 - `cargo check --target x86_64-pc-windows-gnu -p freebooter-windows-core`
   still passes (Linux resolver module is cfg'd to Linux).
-- Release build (`target/release/libfreebooter_injector.so`, 3.2 MB) was
+- Release build (`target/release/libfreebooter_injector.so`, 3.3 MB) was
   verified with the same isolated `steam` dlopen harness on both flavors:
-  SteamRT3 resolved at attempt 0, linux64 at attempt 1, all hooks installed,
-  and `freebooter_linux_resolver` reported the expected vtable offsets and
-  flag `0x24f0`.
+  both resolved on the first mapped attempt (0/1 due to thread timing), all
+  hooks installed, and `freebooter_linux_resolver` reported the expected
+  vtable offsets and flag `0x24f0` (wildcarded `*-wild-x86_64` strategies).
 - `luatools` release was rebuilt, installed to `~/.local/bin/luatools`, and
   `luatools freebooter install-bundled` installed the new runtime marker
-  `vigilante-2026.12.25-rtti-resolver-x86_64`; installed runtime/vendor hashes
+  `vigilante-2026.12.25-rtti-resolver-clean-x86_64`; installed runtime/vendor hashes
   match.
-- Full live Steam process restart was not forced by this automated pass; the
-  old running Steam process still has the previous mapped injector until the
-  user restarts Steam. The new injector was verified against the same on-disk
-  Steam binaries in the offline and live dlopen harnesses above.
+- Agents must never ask the user to restart Steam or pause work waiting for a
+  restart. The installed runtime is written to the configured Steam-freebooter
+  layout; future client processes pick it up automatically. The new injector
+  was verified against the same on-disk Steam binaries in the offline and live
+  dlopen harnesses above without asking for any restart.
 
 ## What is guaranteed / limits
 

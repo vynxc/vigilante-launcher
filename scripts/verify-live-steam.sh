@@ -33,7 +33,7 @@ file "$exe" | grep -q 'ELF 32-bit'
 inode="$(stat -Lc '%i' "$lib")"
 if ! awk -v lib="$lib" -v inode="$inode" '$0 ~ lib && $5 == inode { found=1; print } END { exit !found }' "/proc/$pid/maps"; then
   echo "injector_not_mapped=$lib" >&2
-  echo "restart Steam with:" >&2
+  echo "start a fresh Steam process with:" >&2
   echo "  FREEBOOTER_EVENT_LOG=/tmp/freebooter-steam-preload.jsonl LD_PRELOAD=\"$lib\" /home/vynxc/.local/share/Steam/steam.sh -srt-logger-opened" >&2
   exit 1
 fi

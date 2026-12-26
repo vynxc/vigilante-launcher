@@ -815,23 +815,11 @@ mod rtti {
 // ---------------------------------------------------------------------------
 
 #[cfg(target_arch = "x86_64")]
-const CHECK_APP_OWNERSHIP_SPECS: &[SignatureSpec] = &[
-    SignatureSpec {
-        name: "sig:check.steamrt-2026-12",
-        pattern: "41 57 41 56 41 55 41 54 55 48 89 D5 53 48 81 EC C8 00 00 00 48 8B 05 ? ? ? ? 48 89 7C 24 08 89 74 24 28 64 48 8B 1C 25 28 00 00 00",
-        follow: FollowMode::None,
-    },
-    SignatureSpec {
-        name: "sig:check.wild-x86_64",
-        pattern: "41 57 41 56 41 55 41 54 55 48 89 D5 53 48 81 EC ? ? 00 00 48 ? 05 ? ? ? ? 48 89 7C 24 08 89 74 24 ? 64 48 8B 1C 25 28 00 00 00 48 89 9C 24 ? ? 00 00 31 DB",
-        follow: FollowMode::None,
-    },
-    SignatureSpec {
-        name: "sig:check.steamrt-2026-11",
-        pattern: "41 57 41 56 49 89 D6 41 55 41 54 55 53 48 89 FB 48 81 EC B8 00 00 00 48 8B 05 ? ? ? ? 89 74 24 10 64 48 8B 2C 25 28 00 00 00",
-        follow: FollowMode::None,
-    },
-];
+const CHECK_APP_OWNERSHIP_SPECS: &[SignatureSpec] = &[SignatureSpec {
+    name: "sig:check.wild-x86_64",
+    pattern: "41 57 41 56 41 55 41 54 55 48 89 D5 53 48 81 EC ? ? 00 00 48 ? 05 ? ? ? ? 48 89 7C 24 08 89 74 24 ? 64 48 8B 1C 25 28 00 00 00 48 89 9C 24 ? ? 00 00 31 DB",
+    follow: FollowMode::None,
+}];
 
 #[cfg(target_arch = "x86_64")]
 const GET_SUBSCRIBED_APPS_SPECS: &[SignatureSpec] = &[SignatureSpec {
@@ -848,46 +836,26 @@ const SPAWN_PROCESS_SPECS: &[SignatureSpec] = &[SignatureSpec {
 }];
 
 #[cfg(target_arch = "x86_64")]
-const BUILD_DEPOT_DEPENDENCY_SPECS: &[SignatureSpec] = &[
-    SignatureSpec {
-        name: "sig:build-depot-steamrt",
-        pattern: "41 57 41 56 49 89 FE 41 55 41 54 55 53 48 89 D3 48 81 EC 88 02 00 00 48 8B 84 24 ? ? 00 00 89 74 24 38 48 89 4C 24 30 4C 89 44 24 20 4C 89 0C 24 48 89 44 24 28 48 8B 84 24 ? ? 00 00 48 89 44 24 40",
-        follow: FollowMode::None,
-    },
-    SignatureSpec {
-        name: "sig:build-depot-wild-x86_64",
-        pattern: "41 57 41 56 49 89 FE 41 55 41 54 55 53 48 89 D3 48 81 EC ? ? 00 00 48 8B 84 24 ? ? 00 00 89 74 24 ? 48 89 4C 24 ? 4C 89 44 24 ?",
-        follow: FollowMode::None,
-    },
-];
+const BUILD_DEPOT_DEPENDENCY_SPECS: &[SignatureSpec] = &[SignatureSpec {
+    name: "sig:build-depot-wild-x86_64",
+    pattern: "41 57 41 56 49 89 FE 41 55 41 54 55 53 48 89 D3 48 81 EC ? ? 00 00 48 8B 84 24 ? ? 00 00 89 74 24 ? 48 89 4C 24 ? 4C 89 44 24 ?",
+    follow: FollowMode::None,
+}];
 
 #[cfg(target_arch = "x86_64")]
-const READ_DEPOT_KEY_SPECS: &[SignatureSpec] = &[
-    SignatureSpec {
-        name: "sig:read-depot-key-x86_64",
-        pattern: "41 54 48 89 D7 55 89 F5 BE 80 00 00 00 53 48 81 EC 10 01 00 00 64 48 8B 1C 25 28 00 00 00 48 89 9C 24 08 01 00 00 48 89 D3",
-        follow: FollowMode::None,
-    },
-    SignatureSpec {
-        name: "sig:read-depot-key-wild-x86_64",
-        pattern: "41 54 48 89 D7 55 89 F5 BE 80 00 00 00 53 48 81 EC ? ? 00 00 64 48 8B 1C 25 28 00 00 00",
-        follow: FollowMode::None,
-    },
-];
+const READ_DEPOT_KEY_SPECS: &[SignatureSpec] = &[SignatureSpec {
+    name: "sig:read-depot-key-wild-x86_64",
+    pattern:
+        "41 54 48 89 D7 55 89 F5 BE 80 00 00 00 53 48 81 EC ? ? 00 00 64 48 8B 1C 25 28 00 00 00",
+    follow: FollowMode::None,
+}];
 
 #[cfg(target_arch = "x86_64")]
-const LOAD_PACKAGE_SPECS: &[SignatureSpec] = &[
-    SignatureSpec {
-        name: "sig:load-package-x86_64",
-        pattern: "41 57 41 56 49 89 F6 41 55 41 54 55 53 48 89 FB 48 81 EC 18 01 00 00 4C 8B 25 ? ? ? ? 89 54 24 14 48 63 69 10",
-        follow: FollowMode::None,
-    },
-    SignatureSpec {
-        name: "sig:load-package-wild-x86_64",
-        pattern: "41 57 41 56 49 89 F6 41 55 41 54 55 53 48 89 FB 48 81 EC ? ? 00 00 4C 8B 25 ? ? ? ? 89 54 24 14 48 63 69 10",
-        follow: FollowMode::None,
-    },
-];
+const LOAD_PACKAGE_SPECS: &[SignatureSpec] = &[SignatureSpec {
+    name: "sig:load-package-wild-x86_64",
+    pattern: "41 57 41 56 49 89 F6 41 55 41 54 55 53 48 89 FB 48 81 EC ? ? 00 00 4C 8B 25 ? ? ? ? 89 54 24 14 48 63 69 10",
+    follow: FollowMode::None,
+}];
 
 #[cfg(target_arch = "x86_64")]
 const GET_MANIFEST_REQUEST_CODE_SPECS: &[SignatureSpec] = &[
@@ -897,7 +865,7 @@ const GET_MANIFEST_REQUEST_CODE_SPECS: &[SignatureSpec] = &[
         follow: FollowMode::Relative,
     },
     SignatureSpec {
-        name: "sig:req-code-x86_64",
+        name: "sig:req-code-prologue-x86_64",
         pattern: "41 57 41 56 41 89 D6 31 D2 41 55 41 89 F5 31 F6 41 54 49 89 FC 55 53 4C 89 C3 48 81 EC 58 01 00 00 48 89 0C 24",
         follow: FollowMode::None,
     },
@@ -1520,6 +1488,28 @@ mod tests {
             assert_eq!(hooks.send_callback_pipe_addrs.len(), 2);
             assert!(hooks.check_app_ownership.strategy.starts_with("rtti:"));
             assert!(hooks.get_subscribed_apps.strategy.starts_with("rtti:"));
+            // Every retained fallback signature must independently resolve the
+            // same target on each build; this prevents stale/duplicate patterns
+            // from silently rotting in the table.
+            let check_sig = resolve_signature_specs(&image.maps, CHECK_APP_OWNERSHIP_SPECS)
+                .expect("check fallback signature");
+            assert_eq!(Some(check_sig.address), hooks.check_app_ownership.addr);
+            let sub_sig = resolve_signature_specs(&image.maps, GET_SUBSCRIBED_APPS_SPECS)
+                .expect("subscribed fallback signature");
+            assert_eq!(Some(sub_sig.address), hooks.get_subscribed_apps.addr);
+            for (specs, expected) in [
+                (SPAWN_PROCESS_SPECS, Some(spawn)),
+                (BUILD_DEPOT_DEPENDENCY_SPECS, Some(build)),
+                (READ_DEPOT_KEY_SPECS, Some(read_key)),
+                (LOAD_PACKAGE_SPECS, Some(load_pkg)),
+            ] {
+                let hit = resolve_signature_specs(&image.maps, specs).expect("signature fallback");
+                assert_eq!(Some(hit.address), expected);
+            }
+            for spec in GET_MANIFEST_REQUEST_CODE_SPECS {
+                let hit = resolve_signature_spec(&image.maps, spec).expect("request-code pattern");
+                assert_eq!(hit.address, req);
+            }
             let user_app = resolve_user_app_info(&image.maps).expect("CUserAppInfo RTTI");
             assert_eq!(user_app.get_app_data_section_slot, 5);
             assert_eq!(user_app.request_app_info_update_slot, 7);

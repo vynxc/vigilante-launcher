@@ -24,7 +24,6 @@ use freebooter_core::steam_persistence;
 use freebooter_core::steamstub;
 use freebooter_core::RuntimeIndex;
 
-mod detour;
 pub use freebooter_core::win64_patterns;
 
 static INIT_STARTED: AtomicBool = AtomicBool::new(false);
@@ -65,11 +64,11 @@ static IPC_THREAD_TID: AtomicUsize = AtomicUsize::new(0);
 static IPC_TRAMP_ADDR: AtomicUsize = AtomicUsize::new(0);
 static ANON_PKG_EXTENDER_STARTED: AtomicBool = AtomicBool::new(false);
 static USER_APP_INFO_THIS: OnceLock<usize> = OnceLock::new();
-/// `this` pointer captured from GetSubscribedApps (the Steam engine object that
-/// embeds CUserAppInfo). Used to locate CUserAppInfo without an unsafe scan.
+/// `this` pointer captured from GetSubscribedApps (the `CUser` object that
+/// embeds `CUserAppInfo`). Used to locate `CUserAppInfo` without a full scan.
 static ENGINE_THIS: OnceLock<usize> = OnceLock::new();
-/// Captured CUser* base pointer (from GetSubscribedApps/CheckAppOwnership/
-/// SendCallbackToPipe). Used to flag Steam's pending license-update walk.
+/// Captured `CUser*` base pointer (from CheckAppOwnership/GetSubscribedApps).
+/// Used to flag Steam's pending license-update walk.
 static CUSER_PTR: AtomicUsize = AtomicUsize::new(0);
 static EXECVE_NEXT: OnceLock<usize> = OnceLock::new();
 static EXECVP_NEXT: OnceLock<usize> = OnceLock::new();
@@ -1588,8 +1587,8 @@ fn find_user_app_info_object() -> Option<usize> {
     let resolved = user_app_info_resolution()?;
     let needle = resolved.vtable.to_ne_bytes();
     let mem = std::fs::File::open("/proc/self/mem").ok()?;
-    // Fast path: CUserAppInfo is embedded inside the Steam engine object whose
-    // `this` we observe in GetSubscribedApps. Scan only that object range.
+    // Fast path: CUserAppInfo is embedded inside the CUser object whose `this`
+    // we observe in GetSubscribedApps/CheckAppOwnership. Scan only that range.
     if let Some(engine_this) = ENGINE_THIS.get().copied() {
         if let Some(found) = safe_find_in_range(&mem, engine_this, 0x10000, &needle) {
             let _ = USER_APP_INFO_THIS.set(found);

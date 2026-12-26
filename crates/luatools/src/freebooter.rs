@@ -28,7 +28,7 @@ const RELEASES_REPO: &str = "steam-freebooter-builds";
 const VERSION_MARKER: &str = ".luatools-version";
 const PUBLIC_LAUNCHER: &str = "steam-freebooter-steam";
 const DEV_LAUNCHER: &str = "bin/freebooter-steam";
-const BUNDLED_VERSION: &str = "vigilante-2026.12.25-rtti-resolver-x86_64";
+const BUNDLED_VERSION: &str = "vigilante-2026.12.25-rtti-resolver-clean-x86_64";
 /// Updated 64-bit SteamRT3 injector bundled so the port works without
 /// downloading the legacy 32-bit public release.
 #[cfg(not(windows))]
