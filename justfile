@@ -9,8 +9,8 @@ lint:
 test:
     cargo test --all-targets
 
-build-luatools:
-    cargo build --release -p luatools
+build-vigilante-launcher:
+    cargo build --release -p vigilante-launcher
 
 build-linux-i686:
     cargo build --release --target x86_64-unknown-linux-gnu

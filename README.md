@@ -6,7 +6,7 @@ app, steam-freebooter core, and steamstub-drm work.
 
 ## Crates
 
-- `crates/luatools` — **Vigilante Launcher** desktop app (GPUI `gpui-kit 0.7.1`)
+- `crates/vigilante-launcher` — **Vigilante Launcher** desktop app (GPUI `gpui-kit 0.7.1`)
   and CLI. Library/Game/Discover/Downloads/Fixes/Sources/Settings UI, local
   metadata/media cache, local Steam Cloud saves, SteamStub removal, loader
   setup, desktop/autostart integration.
@@ -33,15 +33,15 @@ been removed completely. All status and controls live in the desktop app.
 # libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev
 # libwayland-dev libudev-dev libfontconfig-dev libfreetype-dev
 
-cargo build --release -p luatools
+cargo build --release -p vigilante-launcher
 cargo build --release --target x86_64-unknown-linux-gnu -p freebooter-injector
 
 # install app + bundled injector wrapper/desktop/autostart
-./crates/luatools/scripts/install.sh
+./crates/vigilante-launcher/scripts/install.sh
 ```
 
-The injector binary is embedded by `crates/luatools/src/freebooter.rs` from
-`crates/luatools/vendor/freebooter/lib64/libfreebooter_injector.so`; rebuild the
+The injector binary is embedded by `crates/vigilante-launcher/src/freebooter.rs` from
+`crates/vigilante-launcher/vendor/freebooter/lib64/libfreebooter_injector.so`; rebuild the
 injector and copy the resulting `.so` there before building the app. Bump
 `BUNDLED_VERSION` in `freebooter.rs` when shipping an updated injector so the
 launcher offers/reinstalls the bundled runtime.
@@ -111,10 +111,10 @@ matrix.
 ```bash
 cargo build --release --target x86_64-pc-windows-gnu \
   -p freebooter-windows-loader -p freebooter-windows-core -p freebooter-windows-eos
-cp target/x86_64-pc-windows-gnu/release/freebooter_hid.dll crates/luatools/vendor/freebooter/win64/hid.dll
-cp target/x86_64-pc-windows-gnu/release/vigilante_core.dll crates/luatools/vendor/freebooter/win64/vigilante_core.dll
-cp target/x86_64-pc-windows-gnu/release/vigilante_eos.dll crates/luatools/vendor/freebooter/win64/vigilante_eos.dll
-cargo build --release --target x86_64-pc-windows-gnu -p luatools
+cp target/x86_64-pc-windows-gnu/release/freebooter_hid.dll crates/vigilante-launcher/vendor/freebooter/win64/hid.dll
+cp target/x86_64-pc-windows-gnu/release/vigilante_core.dll crates/vigilante-launcher/vendor/freebooter/win64/vigilante_core.dll
+cp target/x86_64-pc-windows-gnu/release/vigilante_eos.dll crates/vigilante-launcher/vendor/freebooter/win64/vigilante_eos.dll
+cargo build --release --target x86_64-pc-windows-gnu -p vigilante-launcher
 ```
 
 ## Desktop app highlights
@@ -125,7 +125,7 @@ cargo build --release --target x86_64-pc-windows-gnu -p luatools
 - GitHub authentication supports `VIGILANTE_GITHUB_TOKEN` / `GITHUB_TOKEN` /
   `GH_TOKEN`, a saved token in Settings (validated against `/user`), and the
   `gh auth token` CLI fallback. Tokens are sent only to `api.github.com`.
-  `luatools github status|token <token>|device|clear` covers CLI use, including
+  `vigilante-launcher github status|token <token>|device|clear` covers CLI use, including
   OAuth Device Flow when `VIGILANTE_GITHUB_CLIENT_ID` is configured.
 - Richer Steam appdetails metadata (detailed descriptions, publishers,
   categories, languages, website, price/discount, recommendations) is cached
@@ -135,7 +135,7 @@ cargo build --release --target x86_64-pc-windows-gnu -p luatools
   DB proxy), **DepotBox** (`depotbox.lol` REST API with `X-API-Key`), and
   **SteamTools API / LuaVault** through the signed `manilua.steamtools.app`
   desktop proxy. Configure keys/sessions from Settings or the CLI:
-  `luatools providers status|ryuu <key>|depotbox <key>|steamtools <token>|steamtools-pair|clear`.
+  `vigilante-launcher providers status|ryuu <key>|depotbox <key>|steamtools <token>|steamtools-pair|clear`.
   `steamtools-pair` starts a Discord login-code pairing flow in the terminal.
 - Fixes aggregate LuaTools' API with public **Ryuu** (`files/fixes.json`) and
   **SkyFix** (`skyflarefox/fix` GitHub release assets) archives; provider fixes
@@ -159,5 +159,5 @@ are environment-only or local config; never commit `.env` files.
 ## License and attribution
 
 AGPL-3.0-or-later (see `LICENSE`). Fonts (Red Hat Text/Mono) are SIL OFL 1.1
-(see `crates/luatools/licenses/OFL-1.1.txt`). DepotDownloaderMod remains under
-its own license in `crates/luatools/vendor/depotdownloader/`.
+(see `crates/vigilante-launcher/licenses/OFL-1.1.txt`). DepotDownloaderMod remains under
+its own license in `crates/vigilante-launcher/vendor/depotdownloader/`.

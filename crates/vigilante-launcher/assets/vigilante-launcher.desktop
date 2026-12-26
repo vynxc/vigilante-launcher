@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vigilante Launcher
+GenericName=Steam library manager
+Comment=Native Steam library, depot, launch-fix and source manager
+Exec=vigilante-launcher %u
+Icon=vigilante-launcher
+Terminal=false
+Categories=Game;Utility;
+StartupWMClass=vigilante-launcher
+MimeType=x-scheme-handler/vigilante-launcher;

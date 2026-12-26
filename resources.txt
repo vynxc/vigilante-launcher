@@ -14,4 +14,4 @@ https://github.com/steam-freebooter (my private but previously working solution 
 
 goal linux native app that is lightweight and does exactly what /home/vynxc/code/lua-tools-linux/LuaTools-win-Portable/ does. even the same auth, just linux native
 
-use rea to start working on luatools to create a linux port.
+use rea to start working on Vigilante Launcher to create a linux native app.

@@ -310,7 +310,7 @@ Read-only `/proc/4998/maps` + `/proc/4998/mem` (current Steam client process,
 - `cargo fmt --all --check` passes.
 - `cargo test --workspace` passes (including the live-binary resolver test).
 - `cargo build --release -p freebooter-injector` succeeds; release injector is
-  copied to `crates/luatools/vendor/freebooter/lib64/libfreebooter_injector.so`.
+  copied to `crates/vigilante-launcher/vendor/freebooter/lib64/libfreebooter_injector.so`.
 - `cargo check --target x86_64-pc-windows-gnu -p freebooter-windows-core`
   still passes (Linux resolver module is cfg'd to Linux).
 - Release build (`target/release/libfreebooter_injector.so`, 3.3 MB) was
@@ -318,8 +318,8 @@ Read-only `/proc/4998/maps` + `/proc/4998/mem` (current Steam client process,
   both resolved on the first mapped attempt (0/1 due to thread timing), all
   hooks installed, and `freebooter_linux_resolver` reported the expected
   vtable offsets and flag `0x24f0` (wildcarded `*-wild-x86_64` strategies).
-- `luatools` release was rebuilt, installed to `~/.local/bin/luatools`, and
-  `luatools freebooter install-bundled` installed the new runtime marker
+- `vigilante-launcher` release was rebuilt, installed to `~/.local/bin/vigilante-launcher`, and
+  `vigilante-launcher freebooter install-bundled` installed the new runtime marker
   `vigilante-2026.12.25-rtti-resolver-clean-x86_64`; installed runtime/vendor hashes
   match.
 - Agents must never ask the user to restart Steam or pause work waiting for a
@@ -371,7 +371,7 @@ Read-only `/proc/4998/maps` + `/proc/4998/mem` (current Steam client process,
    mapping behavior might have changed.
 5. Rebuild `freebooter-injector` in release, copy
    `target/release/libfreebooter_injector.so` to
-   `crates/luatools/vendor/freebooter/lib64/libfreebooter_injector.so`, bump
-   `BUNDLED_VERSION` in `crates/luatools/src/freebooter.rs`, rebuild/install
-   `luatools`, run `luatools freebooter install-bundled`, and record any new
+   `crates/vigilante-launcher/vendor/freebooter/lib64/libfreebooter_injector.so`, bump
+   `BUNDLED_VERSION` in `crates/vigilante-launcher/src/freebooter.rs`, rebuild/install
+   `vigilante-launcher`, run `vigilante-launcher freebooter install-bundled`, and record any new
    findings in this file before committing/pushing.

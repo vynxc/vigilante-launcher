@@ -307,7 +307,7 @@ pub fn default_steam_dir() -> Result<PathBuf, ConfigError> {
                 return Ok(path);
             }
         }
-        for key in ["STEAM_DIR", "STEAM_ROOT", "LUATOOLS_STEAM_DIR"] {
+        for key in ["STEAM_DIR", "STEAM_ROOT", "VIGILANTE_STEAM_DIR"] {
             if let Some(dir) = std::env::var_os(key) {
                 let path = PathBuf::from(dir);
                 if path.is_dir() {

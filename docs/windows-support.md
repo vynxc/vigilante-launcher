@@ -15,8 +15,8 @@ runtime binaries.
 | Shared EOS hooks | `crates/freebooter-eos` | Shared by the Linux injector (`LD_PRELOAD`) and Windows payload. |
 | Pure Windows planning/IPC | root crate (`freebooter-core`) `win_launch.rs`, `spacewar.rs`, `win64_patterns.rs`, `windows_support.rs` | Host-testable launch plans, env rewriting, GamesPlayed protobuf rewrite, patterns and Registry helpers. |
 
-The compiled DLLs are vendored in `crates/luatools/vendor/freebooter/win64/`
-and embedded into `luatools.exe` with `include_bytes!`.
+The compiled DLLs are vendored in `crates/vigilante-launcher/vendor/freebooter/win64/`
+and embedded into `vigilante-launcher.exe` with `include_bytes!`.
 
 ## Loader and installer behavior
 
@@ -149,10 +149,10 @@ cargo build --release --target x86_64-pc-windows-gnu \
   -p freebooter-windows-loader \
   -p freebooter-windows-core \
   -p freebooter-windows-eos
-cp target/x86_64-pc-windows-gnu/release/freebooter_hid.dll   crates/luatools/vendor/freebooter/win64/hid.dll
-cp target/x86_64-pc-windows-gnu/release/vigilante_core.dll   crates/luatools/vendor/freebooter/win64/vigilante_core.dll
-cp target/x86_64-pc-windows-gnu/release/vigilante_eos.dll    crates/luatools/vendor/freebooter/win64/vigilante_eos.dll
-cargo build --release --target x86_64-pc-windows-gnu -p luatools
+cp target/x86_64-pc-windows-gnu/release/freebooter_hid.dll   crates/vigilante-launcher/vendor/freebooter/win64/hid.dll
+cp target/x86_64-pc-windows-gnu/release/vigilante_core.dll   crates/vigilante-launcher/vendor/freebooter/win64/vigilante_core.dll
+cp target/x86_64-pc-windows-gnu/release/vigilante_eos.dll    crates/vigilante-launcher/vendor/freebooter/win64/vigilante_eos.dll
+cargo build --release --target x86_64-pc-windows-gnu -p vigilante-launcher
 ```
 
 `gpui-pre-windows` is patched in `crates/vendor/gpui-pre-windows` so Windows
@@ -195,7 +195,7 @@ Windows 11 x64 VM (fresh overlay; original VM disk untouched):
   (`SteamAppId`/`SteamGameId`/`SteamOverlayGameId`/`STEAM_COMPAT_APP_ID` =
   real app ID 4704690), the `SF_EOS_*` handoff variables, and `vigilante_eos.dll`
   was injected into the child (`eos_loaded=1`, child exit 0).
-- `luatools.exe` Windows build ran its CLI on Windows 11: `help`,
+- `vigilante-launcher.exe` Windows build ran its CLI on Windows 11: `help`,
   `steam`, `freebooter status`, `freebooter install-bundled` (wrote all three
   DLLs + Registry Run autostart + config/version marker), `freebooter flag`
   for `spacewar_fix`/`epic_fix`, and third-party `hid.dll` conflict refusal

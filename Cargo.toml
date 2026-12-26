@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     ".",
-    "crates/luatools",
+    "crates/vigilante-launcher",
     "crates/freebooter-injector",
     "crates/freebooter-eos",
     "crates/freebooter-windows-loader",
